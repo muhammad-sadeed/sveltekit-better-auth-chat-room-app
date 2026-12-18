@@ -103,7 +103,9 @@
 			</nav>
 		</header>
 
-		<main class="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-8 px-6 py-12">
+		<main
+			class="mx-auto flex w-full max-w-3xl flex-1 animate-in flex-col justify-center gap-8 px-6 py-12 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
+		>
 			<div class="space-y-2">
 				<h1 class="text-3xl font-semibold tracking-tight">Start a conversation</h1>
 				<p class="text-muted-foreground">
