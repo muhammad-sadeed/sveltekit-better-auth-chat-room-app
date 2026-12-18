@@ -62,6 +62,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — release v0.0.2 (Claude)
+
+- Desktop release with the Electron hardening (permission denial, navigation/popup guards on every window).
+- CI build step gets placeholder env vars (SvelteKit validates env at build time). Merged `main`'s release-existence check with the tag-only publish gate.
+
 ### 2026-12-18 — agent-run E2E + fixes (Claude)
 
 - **E2E (headless Chromium, real Mongo + signaling, 3 test accounts, cleaned up after)**: 13/13 pass — signup, generic wrong-password error, 10-char room codes, lowercase join, verified names both ways, late-joiner history deduped, legacy 6-char room, malformed code → 404, security headers, offline banner, peer-left status, sign-in limits (10 per IP+email / 20 per IP), light mode. Peer flood not tested.
