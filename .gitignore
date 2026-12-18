@@ -25,3 +25,7 @@ vite.config.ts.timestamp-*
 # Electron
 /dist
 /dist-electron
+
+# Android signing keys (never commit)
+*.jks
+*.keystore

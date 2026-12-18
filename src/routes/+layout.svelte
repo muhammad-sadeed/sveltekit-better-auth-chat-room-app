@@ -6,8 +6,13 @@
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import DesktopUpdate from '#lib/components/desktop-update.svelte';
 	import { onNavigate } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { isAndroidApp } from '#lib/android.ts';
 
 	let { children }: LayoutProps = $props();
+
+	// Records the Android app flag from `?source=twa` on first load.
+	onMount(isAndroidApp);
 
 	// Crossfade between pages with the native View Transitions API (no-op where unsupported).
 	onNavigate((navigation) => {

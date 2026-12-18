@@ -62,6 +62,16 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — Android app: TWA + widget + chat bubble (Claude, via 2 agents)
+
+- `android/`: TWA (android-browser-helper) opening `<origin>/?source=twa`; origin set once in `android/gradle.properties` (`appOrigin`). Version from `package.json`. minSdk 26, targetSdk 35, compileSdk 36 (browser-helper 2.8 needs it).
+- Home-screen widget: "New room" / "Join room" → `/?action=create|join` (home page auto-creates once / focuses code box).
+- Floating chat bubble: room "Pop out" on Android mints a 60s one-time handoff token (`mintHandoff`, sha256 stored, TTL index), opens `p2pchat://bubble?room=&handoff=`. Foreground service shows draggable bubble + WebView panel loading `/api/handoff` with `X-P2P-Bubble: 1` (header gate so a plain link can't log someone into another account), which sets a better-auth session cookie and redirects to `/room/<code>?overlay=1`. Drag-to-close, collapse keeps the connection.
+- Web: `manifest.webmanifest` + icons, `/.well-known/assetlinks.json` from `ANDROID_CERT_SHA256` (unset → TWA shows URL bar).
+- CI `build-android.yml`: on `v*` tags builds signed APK from `ANDROID_KEYSTORE_BASE64` / `_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`, uploads `P2P-Chat-<ver>.apk` to the release.
+- Verified: gradle build + lint, emulator (Android 15) launch, widget, bubble UI/keyboard/collapse/close, bad links rejected, permission flow; web E2E 32/32. Not yet: real handoff → room end-to-end (needs deploy).
+- Gaps: file picker can't open in the bubble (images display only). Any app/page can fire a `p2pchat://` link with someone else's fresh token → bubble signed into that account (needs overlay permission + 60s window).
+
 ### 2026-12-18 — images & GIFs (Claude)
 
 - Send images by the attach button, paste, or drag-and-drop onto the chat. PNG, JPEG, GIF, WebP only.
