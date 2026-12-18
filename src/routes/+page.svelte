@@ -11,6 +11,22 @@
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { fallingLeaves } from '#lib/actions/fallingLeaves.ts';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
+	import { resolve } from '$app/paths';
+
+	// Android widget deep links: /?action=create | /?action=join. Handled once, then dropped from the URL.
+	let createForm: HTMLFormElement | undefined = $state();
+	let codeInput: HTMLInputElement | null = $state(null);
+	let action = page.url.searchParams.get('action');
+	$effect(() => {
+		const el = action === 'create' ? createForm : action === 'join' ? codeInput : undefined;
+		if (!el) return;
+		action = null;
+		replaceState(resolve('/'), page.state);
+		if (el instanceof HTMLFormElement) el.requestSubmit();
+		else el.focus();
+	});
 </script>
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
@@ -120,7 +136,7 @@
 						<Card.Description>Get a code to share with others.</Card.Description>
 					</Card.Header>
 					<Card.Footer class="mt-auto">
-						<form {...createRoom} class="w-full">
+						<form {...createRoom} bind:this={createForm} class="w-full">
 							<Button type="submit" class="w-full" loading={createRoom.pending > 0}>
 								<Plus class="size-4" />
 								Create room
@@ -144,6 +160,7 @@
 							<Input
 								{...joinRoom.fields.code.as('text')}
 								id="code"
+								bind:ref={codeInput}
 								placeholder="ABC234"
 								maxlength={10}
 								autocomplete="off"

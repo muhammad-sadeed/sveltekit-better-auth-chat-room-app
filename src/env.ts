@@ -7,5 +7,13 @@ export const variables = defineEnvVars({
 	GOOGLE_CLIENT_ID: {},
 	GOOGLE_CLIENT_SECRET: {},
 	TURN_URL: {},
-	TURN_SECRET: {}
+	TURN_SECRET: {},
+	/** Optional. Comma-separated SHA-256 signing-cert fingerprints of the Android app (assetlinks.json). */
+	ANDROID_CERT_SHA256: {
+		schema: (v: string | undefined) =>
+			(v ?? '')
+				.split(',')
+				.map((s) => s.trim().toUpperCase())
+				.filter(Boolean)
+	}
 });

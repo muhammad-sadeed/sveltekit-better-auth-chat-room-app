@@ -26,7 +26,10 @@
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import { selfId } from 'trystero';
 	import { Room, MAX_TEXT, type ChatMessage } from '#lib/chat/room.svelte.ts';
-	import { roomTicket } from '#lib/rooms.remote.ts';
+	import { mintHandoff, roomTicket } from '#lib/rooms.remote.ts';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { isAndroidApp } from '#lib/android.ts';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 
@@ -39,6 +42,8 @@
 	let hadPeers = $state(false);
 	let copied = $state(false);
 	let canPopOut = $state(false);
+	let canBubble = $state(false);
+	let canExpand = $state(false);
 
 	// Desktop pop-out window: see-through, chat only (see electron/main.mjs `overlay:open`).
 	const overlay = page.url.searchParams.has('overlay');
@@ -67,6 +72,18 @@
 
 	async function popOut() {
 		await window.desktop?.overlay?.open(data.code, await snapshot());
+	}
+
+	/** Android: hand the room to the native floating bubble, signed in via a one-time token. */
+	async function bubble() {
+		try {
+			const token = await mintHandoff();
+			location.href = `intent://bubble?room=${data.code}&handoff=${encodeURIComponent(token)}#Intent;scheme=p2pchat;package=com.muhammadsadeed.p2pchat;end`;
+			// Leave the room here, or this tab and the bubble show up as two peers.
+			setTimeout(() => goto(resolve('/')), 800);
+		} catch {
+			toast.error("Couldn't open the chat bubble. Try again.");
+		}
 	}
 
 	async function expand() {
@@ -108,6 +125,8 @@
 	onMount(() => {
 		let closed = false;
 		canPopOut = !overlay && !!window.desktop?.overlay;
+		canBubble = !overlay && !window.desktop && isAndroidApp();
+		canExpand = !!window.desktop?.overlay;
 		if (overlay) document.documentElement.classList.add('overlay');
 		const getTicket = () => roomTicket({ code: data.code, peerId: selfId });
 		getTicket()
@@ -260,16 +279,19 @@
 					{@render statusDot()}
 					<span class="sr-only" role="status">{status.label}</span>
 				</span>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class="text-muted-foreground [-webkit-app-region:no-drag]"
-					onclick={expand}
-					title="Back to full window"
-					aria-label="Back to full window"
-				>
-					<Maximize2 />
-				</Button>
+				<!-- The Android bubble has its own native controls. -->
+				{#if canExpand}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						class="text-muted-foreground [-webkit-app-region:no-drag]"
+						onclick={expand}
+						title="Back to full window"
+						aria-label="Back to full window"
+					>
+						<Maximize2 />
+					</Button>
+				{/if}
 			</header>
 		{:else}
 			<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
@@ -302,12 +324,12 @@
 					</p>
 				</div>
 				<div class="flex shrink-0 items-center gap-1">
-					{#if canPopOut}
+					{#if canPopOut || canBubble}
 						<Button
 							variant="ghost"
 							size="icon-sm"
 							class="text-muted-foreground"
-							onclick={popOut}
+							onclick={canPopOut ? popOut : bubble}
 							disabled={!room}
 							title="Pop out chat"
 							aria-label="Pop out chat"

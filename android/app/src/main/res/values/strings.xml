@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">P2P Chat</string>
+    <string name="widget_description">Start a new chat room or join one with a code.</string>
+    <string name="widget_new_room">New room</string>
+    <string name="widget_join_room">Join room</string>
+
+    <string name="bubble_invalid_link">That pop-out link is not valid.</string>
+    <string name="bubble_permission_title">Allow chat bubble</string>
+    <string name="bubble_permission_message">To float the chat over other apps, P2P Chat needs the \"Display over other apps\" permission. Turn it on in the next screen, then come back.</string>
+    <string name="bubble_permission_open">Open settings</string>
+    <string name="bubble_permission_denied">Chat bubble needs \"Display over other apps\".</string>
+    <string name="bubble_link_expired">The pop-out link expired. Open the chat and tap Pop out again.</string>
+    <string name="bubble_signin_expired">Sign-in expired, tap Pop out again.</string>
+    <string name="bubble_load_failed">Could not load the chat. Check your connection, then tap Pop out again.</string>
+    <string name="bubble_channel_name">Chat bubble</string>
+    <string name="bubble_notification_title">Chat bubble is open</string>
+    <string name="bubble_notification_text">Room %1$s · tap to show the chat</string>
+    <string name="bubble_close">Close bubble</string>
+    <string name="bubble_content_description">Chat bubble</string>
+    <string name="bubble_dismiss_description">Drop here to close</string>
+    <string name="cancel">Cancel</string>
+</resources>

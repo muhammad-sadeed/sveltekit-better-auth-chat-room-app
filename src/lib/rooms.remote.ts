@@ -5,6 +5,7 @@ import { rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
 
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import { ROOM_CODE } from '#lib/server/rooms.ts';
+import { mintHandoff as mint } from '#lib/server/handoffs.ts';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars (no 0/O/1/I): no modulo bias
 
@@ -71,3 +72,10 @@ export const roomTicket = command(
 		});
 	}
 );
+
+/** One-time, 60s token that signs the Android bubble WebView in as this user (see /api/handoff). */
+export const mintHandoff = command(async () => {
+	const user = requireUser();
+	await rateLimit(`handoff:${user.id}`, 10, 600);
+	return mint(user.id);
+});
