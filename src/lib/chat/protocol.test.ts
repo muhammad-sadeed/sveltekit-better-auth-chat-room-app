@@ -1,0 +1,161 @@
+import { describe, expect, test } from 'bun:test';
+import {
+	MAX_MESSAGES,
+	MAX_TEXT,
+	cleanId,
+	cleanName,
+	cleanText,
+	cleanTs,
+	makeRateGate,
+	mergeMessages,
+	newId,
+	parseHistoryItem,
+	verifyTicket,
+	type ChatMessage
+} from './protocol.ts';
+import { makeTicketSigner } from '../server/tickets.ts';
+
+const msg = (id: string, ts: number): ChatMessage => ({
+	key: crypto.randomUUID(),
+	id,
+	from: 'p',
+	name: 'n',
+	text: 't',
+	ts,
+	mine: false,
+	relayed: false
+});
+
+describe('sanitizers', () => {
+	test('text', () => {
+		expect(cleanText(42)).toBeNull();
+		expect(cleanText('   ')).toBeNull();
+		expect(cleanText('x'.repeat(MAX_TEXT + 10))?.length).toBe(MAX_TEXT);
+	});
+	test('name', () => {
+		expect(cleanName(undefined)).toBe('Unknown');
+		expect(cleanName('  a  ')).toBe('a');
+		expect(cleanName('x'.repeat(100)).length).toBe(40);
+	});
+	test('ts clamps future and junk', () => {
+		expect(cleanTs(9e15, 1000)).toBe(1000);
+		expect(cleanTs('nope', 1000)).toBe(1000);
+		expect(cleanTs(-5, 1000)).toBe(1000);
+		expect(cleanTs(500, 1000)).toBe(500);
+	});
+	test('id', () => {
+		expect(cleanId(crypto.randomUUID())).not.toBeNull();
+		expect(cleanId('<script>')).toBeNull();
+		expect(cleanId('a'.repeat(65))).toBeNull();
+	});
+	test('history item', () => {
+		expect(parseHistoryItem(null)).toBeNull();
+		expect(parseHistoryItem({ id: 'a', text: '' })).toBeNull();
+		expect(parseHistoryItem({ id: 'a', text: 'hi', name: 5, ts: 1 }, 10)).toEqual({
+			id: 'a',
+			text: 'hi',
+			name: 'Unknown',
+			ts: 1
+		});
+	});
+});
+
+describe('mergeMessages', () => {
+	test('dedupes by wire id and sorts by ts', () => {
+		const seen = new Set<string>();
+		let list = mergeMessages([], [msg('b', 2), msg('a', 1)], seen);
+		list = mergeMessages(list, [msg('a', 1), msg('c', 3)], seen);
+		expect(list.map((m) => m.id)).toEqual(['a', 'b', 'c']);
+	});
+	test('returns same array when nothing new', () => {
+		const seen = new Set(['a']);
+		const list = [msg('a', 1)];
+		expect(mergeMessages(list, [msg('a', 1)], seen)).toBe(list);
+	});
+	test('caps size, keeping newest', () => {
+		const many = Array.from({ length: MAX_MESSAGES + 5 }, (_, i) => msg(`m${i}`, i));
+		const list = mergeMessages([], many, new Set());
+		expect(list.length).toBe(MAX_MESSAGES);
+		expect(list[0].id).toBe('m5');
+	});
+});
+
+describe('hardening', () => {
+	test('cleanName strips bidi/control chars', () => {
+		expect(cleanName('Ali\u202Ece')).toBe('Alice');
+		expect(cleanName('\u200B\u0007')).toBe('Unknown');
+	});
+
+	test('rate gate drops past max, resets after window', () => {
+		const gate = makeRateGate(2, 1000);
+		expect([gate('a', 0), gate('a', 1), gate('a', 2), gate('b', 2)]).toEqual([
+			true,
+			true,
+			false,
+			true
+		]);
+		expect(gate('a', 1000)).toBe(true);
+		// Many short-lived peers don't break the gate once stale entries get pruned.
+		for (let i = 0; i < 1000; i++) gate(`p${i}`, 5000 + i * 1000);
+		expect(gate('fresh', 10_000_000)).toBe(true);
+	});
+
+	test('seen set stays bounded', () => {
+		const seen = new Set<string>();
+		let list: ChatMessage[] = [];
+		for (let i = 0; i < MAX_MESSAGES * 3; i++) list = mergeMessages(list, [msg(`m${i}`, i)], seen);
+		expect(list).toHaveLength(MAX_MESSAGES);
+		expect(seen.size).toBeLessThanOrEqual(MAX_MESSAGES * 2 + 1);
+		// An evicted old message coming back doesn't displace newer ones.
+		list = mergeMessages(list, [msg('m0', 0)], seen);
+		expect(list[0].id).not.toBe('m0');
+	});
+
+	test('newId is a valid wire id', () => {
+		expect(cleanId(newId())).not.toBeNull();
+	});
+});
+
+describe('tickets', () => {
+	const signer = makeTicketSigner('test-secret');
+	const payload = {
+		code: 'ABCDEF',
+		peerId: 'peer1',
+		userId: 'u1',
+		name: 'Ada',
+		exp: Date.now() + 60_000
+	};
+	const expectOk = { code: 'ABCDEF', peerId: 'peer1' };
+
+	test('valid ticket verifies to the signed name', async () => {
+		expect(await verifyTicket(signer.publicKey, signer.sign(payload), expectOk)).toBe('Ada');
+	});
+	test('same secret gives same key', () => {
+		expect(makeTicketSigner('test-secret').publicKey).toEqual(signer.publicKey);
+	});
+	test('tampered payload fails', async () => {
+		const t = signer.sign(payload);
+		const forged = { ...t, payload: t.payload.replace('Ada', 'Bob') };
+		expect(await verifyTicket(signer.publicKey, forged, expectOk)).toBeNull();
+	});
+	test('replay from another peer id fails', async () => {
+		const t = signer.sign(payload);
+		expect(await verifyTicket(signer.publicKey, t, { ...expectOk, peerId: 'peer2' })).toBeNull();
+	});
+	test('other room fails', async () => {
+		const t = signer.sign(payload);
+		expect(await verifyTicket(signer.publicKey, t, { ...expectOk, code: 'ZZZZZZ' })).toBeNull();
+	});
+	test('expired fails', async () => {
+		const t = signer.sign({ ...payload, exp: Date.now() - 1 });
+		expect(await verifyTicket(signer.publicKey, t, expectOk)).toBeNull();
+	});
+	test('wrong key fails', async () => {
+		const other = makeTicketSigner('other-secret');
+		expect(await verifyTicket(other.publicKey, signer.sign(payload), expectOk)).toBeNull();
+	});
+	test('junk input fails without throwing', async () => {
+		expect(await verifyTicket(signer.publicKey, { payload: '{', sig: '!!' }, expectOk)).toBeNull();
+		expect(await verifyTicket(signer.publicKey, null, expectOk)).toBeNull();
+	});
+});

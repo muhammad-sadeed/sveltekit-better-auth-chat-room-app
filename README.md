@@ -1,57 +1,34 @@
-# sv
+# P2P Chat
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+Authenticated peer-to-peer chat rooms. The server handles sign-in and room codes; messages go browser-to-browser over WebRTC (trystero) and are never stored server-side.
 
-## Creating a project
+## Setup
 
-If you're seeing this, you've probably already done this step. Congrats!
-
-```sh
-# create a new project
-npx sv create my-app
-```
-
-To recreate this project with the same configuration:
+Requires [bun](https://bun.sh) and Node 22 or 24 (see `.nvmrc`; `adapter-vercel` rejects other versions).
 
 ```sh
-# recreate this project
-bun x sv@1.1.1 create --template minimal --types ts --add prettier eslint tailwindcss="plugins:none" enhanced-img experimental="features:async,remoteFunctions" sveltekit-adapter="adapter:vercel" --install bun sv-better-auth
+bun install
+cp .env.example .env   # fill in MongoDB, BETTER_AUTH_SECRET, Google OAuth
+bun run dev
 ```
 
-## Adding features
+Google OAuth redirect URI: `<BETTER_AUTH_URL>/api/auth/callback/google`.
 
-Add features to your project with `sv add`:
+## Scripts
 
-```sh
-npx sv add
-```
+| Task       | Command         |
+| ---------- | --------------- |
+| Dev server | `bun run dev`   |
+| Typecheck  | `bun run check` |
+| Unit tests | `bun run test`  |
+| Lint       | `bun run lint`  |
+| Build      | `bun run build` |
 
-For example, to add Tailwind CSS:
+CI (`.github/workflows/ci.yml`) runs all of these on every PR and push to `main`.
 
-```sh
-npx sv add tailwindcss
-```
+## Deploying (Vercel)
 
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
+Set the env vars from `.env.example` in the Vercel project and Node 22/24 as the runtime. For reliable connections across networks, run a TURN server (coturn with `use-auth-secret`) and set `TURN_URL`/`TURN_SECRET`.
 
 ## Desktop app (Electron)
 
@@ -74,7 +51,7 @@ The loaded URL defaults to `https://sveltekit-better-auth-chat-room-app.vercel.a
 
 ```sh
 bun run electron:dist        # macOS .dmg
-bun run electron:dist:win    # Windows: NSIS Setup.exe + portable .exe (x64, cross-built from macOS)
+bun run electron:dist:win    # Windows: NSIS Setup.exe (x64, cross-built from macOS)
 bun run electron:dist:all    # both platforms
 ```
 

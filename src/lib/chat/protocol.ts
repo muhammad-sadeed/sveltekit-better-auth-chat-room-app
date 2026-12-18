@@ -1,0 +1,142 @@
+/**
+ * Pure helpers for the P2P wire protocol. Everything arriving from a peer is untrusted.
+ * Kept free of Svelte runes so `bun test` can import it.
+ */
+
+export const MAX_TEXT = 4000;
+export const MAX_NAME = 40;
+export const MAX_MESSAGES = 500;
+/** How many past messages we hand a peer that joins late. */
+export const MAX_HISTORY = 100;
+
+export type ChatMessage = {
+	/** Local render key, never peer-supplied (collisions would crash the keyed {#each}). */
+	key: string;
+	/** Wire id, used only to dedupe messages that reach us more than once. */
+	id: string;
+	/** trystero peer id of the sender; '' for our own messages. */
+	from: string;
+	name: string;
+	text: string;
+	ts: number;
+	mine: boolean;
+	/** Came from another peer's history, so the name is as reported by that peer. */
+	relayed: boolean;
+};
+
+export type WireChat = { id: string; text: string; ts: number };
+export type WireHistoryItem = { id: string; name: string; text: string; ts: number };
+export type Ticket = { payload: string; sig: string };
+export type TicketPayload = {
+	code: string;
+	peerId: string;
+	userId: string;
+	name: string;
+	exp: number;
+};
+
+const ID_RE = /^[\w-]{1,64}$/;
+
+export function cleanText(v: unknown): string | null {
+	if (typeof v !== 'string') return null;
+	const t = v.slice(0, MAX_TEXT);
+	return t.trim() ? t : null;
+}
+
+export function cleanName(v: unknown): string {
+	// Strip control/format chars (bidi overrides could make one name render as another).
+	const s = typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}]/gu, '') : '';
+	return s.trim().slice(0, MAX_NAME) || 'Unknown';
+}
+
+/** crypto.randomUUID only exists in secure contexts (breaks on http://<LAN-IP> during testing). */
+export function newId(): string {
+	if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+	return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+		b.toString(16).padStart(2, '0')
+	).join('');
+}
+
+/** Per-key fixed-window gate: returns false once `key` exceeds `max` calls in `windowMs`. */
+export function makeRateGate(max: number, windowMs: number) {
+	const hits = new Map<string, { start: number; count: number }>();
+	return (key: string, now = Date.now()) => {
+		// Peers come and go; drop stale entries so a long-open tab doesn't grow this forever.
+		if (hits.size > 256) for (const [k, v] of hits) if (now - v.start >= windowMs) hits.delete(k);
+		const h = hits.get(key);
+		if (!h || now - h.start >= windowMs) {
+			hits.set(key, { start: now, count: 1 });
+			return true;
+		}
+		return ++h.count <= max;
+	};
+}
+
+/** Clamp peer clocks: never in the future, never before the epoch. */
+export function cleanTs(v: unknown, now = Date.now()): number {
+	const n = Number(v);
+	return Number.isFinite(n) && n > 0 ? Math.min(n, now) : now;
+}
+
+export function cleanId(v: unknown): string | null {
+	return typeof v === 'string' && ID_RE.test(v) ? v : null;
+}
+
+/** Parses one history item; returns null if it's junk. */
+export function parseHistoryItem(v: unknown, now = Date.now()): WireHistoryItem | null {
+	if (!v || typeof v !== 'object') return null;
+	const o = v as Record<string, unknown>;
+	const id = cleanId(o.id);
+	const text = cleanText(o.text);
+	if (!id || !text) return null;
+	return { id, text, name: cleanName(o.name), ts: cleanTs(o.ts, now) };
+}
+
+/** Appends messages not yet seen, keeps chronological order and the size cap. */
+export function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[], seen: Set<string>) {
+	const fresh = incoming.filter((m) => !seen.has(m.id));
+	if (!fresh.length) return existing;
+	for (const m of fresh) seen.add(m.id);
+	const merged = [...existing, ...fresh].sort((a, b) => a.ts - b.ts).slice(-MAX_MESSAGES);
+	// Keep the dedupe set bounded. An evicted id coming back is older than everything kept, so it gets trimmed again.
+	if (seen.size > MAX_MESSAGES * 2) {
+		seen.clear();
+		for (const m of merged) seen.add(m.id);
+	}
+	return merged;
+}
+
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/**
+ * Checks a server-signed ticket against the peer that sent it.
+ * Binding to `peerId` stops someone in the room replaying another person's ticket.
+ * Returns the verified display name, or null.
+ */
+export async function verifyTicket(
+	publicKey: JsonWebKey,
+	ticket: unknown,
+	expect: { code: string; peerId: string },
+	now = Date.now()
+): Promise<string | null> {
+	try {
+		const t = ticket as Ticket;
+		if (typeof t?.payload !== 'string' || typeof t?.sig !== 'string') return null;
+		const key = await crypto.subtle.importKey('jwk', publicKey, { name: 'Ed25519' }, false, [
+			'verify'
+		]);
+		const ok = await crypto.subtle.verify(
+			{ name: 'Ed25519' },
+			key,
+			b64(t.sig),
+			new TextEncoder().encode(t.payload)
+		);
+		if (!ok) return null;
+		const p = JSON.parse(t.payload) as TicketPayload;
+		if (p.code !== expect.code || p.peerId !== expect.peerId || !(p.exp > now)) return null;
+		return cleanName(p.name);
+	} catch {
+		// Bad base64/JSON, or a runtime without Ed25519 WebCrypto: treat as unverified.
+		return null;
+	}
+}

@@ -1,12 +1,16 @@
-import { form, getRequestEvent } from '$app/server';
+import { command, form, getRequestEvent } from '$app/server';
 import { error, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { rooms } from '#lib/server/rooms.ts';
+import { rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
 
-const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
+import { ROOM_CODE } from '#lib/server/rooms.ts';
 
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars (no 0/O/1/I): no modulo bias
+
+/** 10 chars × 5 bits = 50 bits, so codes can't be enumerated. Old 6-char rooms still work. */
 function makeCode() {
-	const bytes = crypto.getRandomValues(new Uint8Array(6));
+	const bytes = crypto.getRandomValues(new Uint8Array(10));
 	return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('');
 }
 
@@ -18,11 +22,13 @@ function requireUser() {
 
 export const createRoom = form('unchecked', async () => {
 	const user = requireUser();
+	if (await overLimit(`create:${user.id}`, 20, 3600)) return { error: TOO_MANY };
 	let code = '';
 	for (let i = 0; i < 5 && !code; i++) {
 		const candidate = makeCode();
 		try {
-			await rooms.insertOne({ _id: candidate, ownerId: user.id, createdAt: new Date() });
+			const now = new Date();
+			await rooms.insertOne({ _id: candidate, ownerId: user.id, createdAt: now, lastUsedAt: now });
 			code = candidate;
 		} catch (e: unknown) {
 			if (!(e && typeof e === 'object' && 'code' in e && e.code === 11000)) throw e; // 11000 = duplicate key, retry
@@ -33,10 +39,35 @@ export const createRoom = form('unchecked', async () => {
 });
 
 export const joinRoom = form(
-	z.object({ code: z.string().trim().toUpperCase().length(6) }),
+	z.object({ code: z.string().trim().toUpperCase().regex(ROOM_CODE) }),
 	async ({ code }) => {
-		requireUser();
-		if (!(await rooms.findOne({ _id: code }))) return { error: 'Room not found' };
+		const user = requireUser();
+		if (await overLimit(`join:${user.id}`, 30, 600)) return { error: TOO_MANY };
+		if (!(await touchRoom(code))) return { error: 'Room not found' };
 		redirect(303, `/room/${code}`);
+	}
+);
+
+/**
+ * Signs "this WebRTC peer id belongs to this user" so other peers can trust the display name.
+ * Valid only for this room and this peer id, for 24h.
+ */
+export const roomTicket = command(
+	z.object({
+		code: z.string().trim().toUpperCase().regex(ROOM_CODE),
+		peerId: z.string().min(1).max(64)
+	}),
+	async ({ code, peerId }) => {
+		const user = requireUser();
+		await rateLimit(`ticket:${user.id}`, 60, 600);
+		if (!(await rooms.findOne({ _id: code }, { projection: { _id: 1 } })))
+			error(404, 'Room not found');
+		return ticketSigner.sign({
+			code,
+			peerId,
+			userId: user.id,
+			name: user.name,
+			exp: Date.now() + 24 * 3600 * 1000
+		});
 	}
 );

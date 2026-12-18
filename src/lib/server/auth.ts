@@ -3,7 +3,8 @@ import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { bearer } from 'better-auth/plugins';
 import { getRequestEvent } from '$app/server';
-import { db } from './mongo';
+import { dev } from '$app/env';
+import { db } from './mongo.ts';
 import {
 	BETTER_AUTH_URL,
 	BETTER_AUTH_SECRET,
@@ -23,11 +24,15 @@ export const auth = betterAuth({
 	},
 	emailAndPassword: { enabled: true },
 	plugins: [bearer(), sveltekitCookies(getRequestEvent)],
-	trustedOrigins: [BETTER_AUTH_URL, 'http://localhost:5173', 'myapp://*'],
+	trustedOrigins: dev ? [BETTER_AUTH_URL, 'http://localhost:5173'] : [BETTER_AUTH_URL],
+	// Memory storage is per serverless instance; the DB is shared.
+	rateLimit: { storage: 'database' },
+	// Electron loads the hosted site first-party, so cookies never need to be cross-site.
+	// `lax` still works for the OAuth callback (top-level GET) and blocks cross-site POSTs.
 	advanced: {
 		useSecureCookies: true,
 		defaultCookieAttributes: {
-			sameSite: 'none',
+			sameSite: 'lax',
 			secure: true
 		}
 	},
