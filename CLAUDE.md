@@ -62,6 +62,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — release v0.0.4 (Claude)
+
+- First Android APK (GitHub Releases, signed in CI) alongside the Windows build.
+
 ### 2026-12-18 — Android app: TWA + widget + chat bubble (Claude, via 2 agents)
 
 - `android/`: TWA (android-browser-helper) opening `<origin>/?source=twa`; origin set once in `android/gradle.properties` (`appOrigin`). Version from `package.json`. minSdk 26, targetSdk 35, compileSdk 36 (browser-helper 2.8 needs it).
