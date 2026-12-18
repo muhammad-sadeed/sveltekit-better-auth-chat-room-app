@@ -167,6 +167,65 @@ handle('window:set-always-on-top', (_event, value) => {
 	return win?.isAlwaysOnTop() ?? false;
 });
 
+// Pop-out chat: a frameless, see-through, always-on-top window showing only the chat.
+// The main window hides and leaves the room meanwhile, so we don't show up twice to peers.
+const ROOM_CODE = /^[A-Z2-9]{6,10}$/;
+/** @type {BrowserWindow | null} */
+let overlay = null;
+let overlayCode = '';
+// Messages handed between the two windows; kept in memory only, never written to disk.
+/** @type {{ code: string; messages: unknown } | null} */
+let handoff = null;
+
+handle('overlay:open', (_event, code, messages) => {
+	if (typeof code !== 'string' || !ROOM_CODE.test(code) || !win) return false;
+	handoff = { code, messages };
+	if (overlay) {
+		overlay.focus();
+		return true;
+	}
+	overlayCode = code;
+	overlay = new BrowserWindow({
+		width: 380,
+		height: 560,
+		minWidth: 280,
+		minHeight: 320,
+		frame: false,
+		transparent: true,
+		backgroundColor: '#00000000',
+		alwaysOnTop: true,
+		title: 'P2P Chat',
+		webPreferences: {
+			preload: path.join(__dirname, 'preload.cjs'),
+			contextIsolation: true,
+			nodeIntegration: false,
+			sandbox: true
+		}
+	});
+	overlay.loadURL(`${APP_ORIGIN}/room/${code}?overlay=1`);
+	overlay.on('closed', () => {
+		overlay = null;
+		if (win && !win.isDestroyed()) {
+			win.loadURL(`${APP_ORIGIN}/room/${overlayCode}`);
+			win.show();
+		}
+	});
+	win.hide();
+	win.loadURL(`${APP_ORIGIN}/`);
+	return true;
+});
+handle('overlay:close', (_event, messages) => {
+	if (!overlay) return;
+	handoff = { code: overlayCode, messages };
+	overlay.close();
+});
+handle('overlay:take-handoff', (_event, code) => {
+	if (!handoff || handoff.code !== code) return null;
+	const { messages } = handoff;
+	handoff = null;
+	return messages;
+});
+
 // Desktop-only update bridge (see electron/preload.cjs and DesktopUpdate.svelte).
 handle('app:get-version', () => app.getVersion());
 handle('update:get-state', () => updateStatus);
@@ -244,9 +303,10 @@ if (!app.requestSingleInstanceLock()) {
 	app.quit();
 } else {
 	app.on('second-instance', () => {
-		if (!win) return;
-		if (win.isMinimized()) win.restore();
-		win.focus();
+		const target = overlay ?? win;
+		if (!target) return;
+		if (target.isMinimized()) target.restore();
+		target.focus();
 	});
 
 	app.whenReady().then(() => {

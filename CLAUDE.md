@@ -62,6 +62,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — desktop pop-out chat (Claude)
+
+- Room header gets a "Pop out chat" button (desktop only, needs shell ≥ 0.0.3). Opens a frameless, see-through (panel at 75%), always-on-top window at `/room/<code>?overlay=1` showing only messages + composer, with a thin drag bar (status dot, "back to full window").
+- Main window hides and loads `/` meanwhile, so the user is one peer, not two. Closing the pop-out (button or OS) reloads the room in the main window and shows it.
+- Messages carry between windows via main-process memory (`overlay:open` / `overlay:close` / `overlay:take-handoff`), never disk; `Room.seed()` sanitizes them like peer input.
+- E2E (Electron + a browser peer): 11/11 — button shows, main hidden, overlay on top, messages carried both ways, no room code shown, transparent background, peer sees one person, chat both ways.
+
 ### 2026-12-18 — room redesign, loading states, motion (Claude)
 
 - Room page is one full-height chat window: header (code chip `JJQKX DP79T` that copies on click, connection dot + status, always-on-top, Leave), messages, composer docked inside. Edge-to-edge on mobile.

@@ -1,6 +1,7 @@
 import { joinRoom } from 'trystero';
 import {
 	MAX_HISTORY,
+	MAX_MESSAGES,
 	cleanId,
 	cleanText,
 	cleanTs,
@@ -152,6 +153,29 @@ export class Room {
 
 	#merge(incoming: ChatMessage[]) {
 		this.messages = mergeMessages(this.messages, incoming, this.#seen);
+	}
+
+	/** Restores messages carried over from the other desktop window (sanitized like peer input). */
+	seed(items: unknown) {
+		if (!Array.isArray(items)) return;
+		const now = Date.now();
+		this.#merge(
+			items.slice(-MAX_MESSAGES).flatMap((v) => {
+				const h = parseHistoryItem(v, now);
+				if (!h) return [];
+				const mine = (v as { mine?: unknown }).mine === true;
+				return [
+					{
+						...h,
+						name: mine ? this.#me.name : h.name,
+						key: newId(),
+						from: '',
+						mine,
+						relayed: false
+					}
+				];
+			})
+		);
 	}
 
 	/** Swap in a fresh ticket before the old one expires; used for peers joining later. */

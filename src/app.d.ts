@@ -40,6 +40,15 @@ declare global {
 			isDesktop: boolean;
 			getAlwaysOnTop(): Promise<boolean>;
 			setAlwaysOnTop(value: boolean): Promise<boolean>;
+			/** Pop-out chat window. Missing in desktop builds older than 0.0.3. */
+			overlay?: {
+				/** Opens the see-through chat window and hides this one. */
+				open(code: string, messages: unknown[]): Promise<boolean>;
+				/** From the pop-out: close it and bring the main window back. */
+				close(messages: unknown[]): Promise<void>;
+				/** Messages the other window handed over (once), or null. */
+				takeHandoff(code: string): Promise<unknown>;
+			};
 			/** Installed shell version (app.getVersion()). */
 			getVersion(): Promise<string>;
 			updates?: {
