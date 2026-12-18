@@ -62,6 +62,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — release v0.0.3 (Claude)
+
+- Desktop release with the pop-out chat window (button needs shell ≥ 0.0.3).
+
 ### 2026-12-18 — desktop pop-out chat (Claude)
 
 - Room header gets a "Pop out chat" button (desktop only, needs shell ≥ 0.0.3). Opens a frameless, see-through (panel at 75%), always-on-top window at `/room/<code>?overlay=1` showing only messages + composer, with a thin drag bar (status dot, "back to full window").

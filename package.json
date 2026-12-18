@@ -1,7 +1,7 @@
 {
 	"name": "sv-better-auth",
 	"private": true,
-	"version": "0.0.2",
+	"version": "0.0.3",
 	"author": "Muhammad Sadeed",
 	"type": "module",
 	"engines": {
