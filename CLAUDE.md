@@ -62,6 +62,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — images & GIFs (Claude)
+
+- Send images by the attach button, paste, or drag-and-drop onto the chat. PNG, JPEG, GIF, WebP only.
+- Still images are re-encoded in the browser (WebP, max 2048px edge) before sending: smaller, and strips EXIF/GPS. GIFs go as-is (keep animating), max 5 MB.
+- Wire: `image` action, raw bytes + metadata `{id, ts, w, h}`. Receiver refuses before transfer if > 5 MB or the peer exceeds 10 images/min (trystero `onReceive`), then checks magic bytes (`sniffImage`; SVG never accepted) and renders only local `blob:` URLs. URLs are revoked when messages are trimmed or the room closes. `maxReceiveBytes` 2 → 6 MiB.
+- Images aren't relayed to late joiners (text history only). Pop-out handoff carries the last 20 images.
+- UI: images sized to fit 320×320 with their aspect ratio (no layout jump), sending spinner, full-size viewer (click / Esc), drop overlay.
+- +3 unit tests (23). E2E 9/9: PNG via picker (arrives as WebP, 1200×600), GIF via drop (stays GIF), SVG-as-PNG rejected, 6 MB GIF rejected, viewer, text after images.
+
 ### 2026-12-18 — release v0.0.3 (Claude)
 
 - Desktop release with the pop-out chat window (button needs shell ≥ 0.0.3).

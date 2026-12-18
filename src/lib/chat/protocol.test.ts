@@ -7,6 +7,8 @@ import {
 	cleanText,
 	cleanTs,
 	makeRateGate,
+	parseImageMeta,
+	sniffImage,
 	mergeMessages,
 	newId,
 	parseHistoryItem,
@@ -113,6 +115,32 @@ describe('hardening', () => {
 
 	test('newId is a valid wire id', () => {
 		expect(cleanId(newId())).not.toBeNull();
+	});
+});
+
+describe('images', () => {
+	const bytes = (...v: number[]) => new Uint8Array([...v, 0, 0, 0, 0]);
+	test('sniffs raster formats by magic bytes', () => {
+		expect(sniffImage(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe('image/png');
+		expect(sniffImage(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+		expect(sniffImage(new TextEncoder().encode('GIF89a...'))).toBe('image/gif');
+		expect(sniffImage(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
+	});
+	test('rejects svg, html and junk', () => {
+		expect(sniffImage(new TextEncoder().encode('<svg onload="x()">'))).toBeNull();
+		expect(sniffImage(new TextEncoder().encode('<html>'))).toBeNull();
+		expect(sniffImage(new Uint8Array())).toBeNull();
+		expect(sniffImage(new TextEncoder().encode('RIFF\0\0\0\0AVI '))).toBeNull();
+	});
+	test('image meta is sanitized', () => {
+		expect(parseImageMeta({ id: 'a', ts: 5, w: 1e9, h: -3 }, 10)).toEqual({
+			id: 'a',
+			ts: 5,
+			w: 10_000,
+			h: 1
+		});
+		expect(parseImageMeta({ id: '../x', ts: 1, w: 1, h: 1 })).toBeNull();
+		expect(parseImageMeta('nope')).toBeNull();
 	});
 });
 

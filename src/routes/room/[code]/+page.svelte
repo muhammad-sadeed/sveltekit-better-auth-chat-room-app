@@ -12,8 +12,12 @@
 		MessagesSquare,
 		PictureInPicture2,
 		RotateCw,
+		ImagePlus,
 		SendHorizontal
 	} from '@lucide/svelte';
+	import { fade } from 'svelte/transition';
+	import { IMAGE_TYPES } from '#lib/chat/protocol.ts';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -39,17 +43,67 @@
 	// Desktop pop-out window: see-through, chat only (see electron/main.mjs `overlay:open`).
 	const overlay = page.url.searchParams.has('overlay');
 
-	/** Messages to carry into the other desktop window. */
-	const snapshot = () =>
-		(room?.messages ?? []).map(({ id, name, text, ts, mine }) => ({ id, name, text, ts, mine }));
+	/** Messages to carry into the other desktop window (images as bytes, last 20 only). */
+	async function snapshot() {
+		const list = room?.messages ?? [];
+		const images = new Set(list.filter((m) => m.image).slice(-20));
+		return Promise.all(
+			list
+				.filter((m) => !m.image || images.has(m))
+				.map(async ({ id, name, text, ts, mine, image }) => ({
+					id,
+					name,
+					text,
+					ts,
+					mine,
+					...(image && {
+						w: image.w,
+						h: image.h,
+						image: new Uint8Array(await (await fetch(image.url)).arrayBuffer())
+					})
+				}))
+		);
+	}
 
 	async function popOut() {
-		await window.desktop?.overlay?.open(data.code, snapshot());
+		await window.desktop?.overlay?.open(data.code, await snapshot());
 	}
 
-	function expand() {
-		window.desktop?.overlay?.close(snapshot());
+	async function expand() {
+		await window.desktop?.overlay?.close(await snapshot());
 	}
+
+	// Images: picked, pasted or dropped.
+	let fileInput: HTMLInputElement | undefined = $state();
+	let dragging = $state(false);
+	let viewer: string | null = $state(null);
+
+	async function sendFiles(files: Iterable<File>) {
+		for (const file of files) {
+			if (!file.type.startsWith('image/')) continue;
+			try {
+				await room?.sendImage(file);
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : "Couldn't send that image");
+			}
+		}
+	}
+
+	function onPaste(e: ClipboardEvent) {
+		const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+		if (!files.length || !room) return;
+		e.preventDefault();
+		sendFiles(files);
+	}
+
+	function onDrop(e: DragEvent) {
+		e.preventDefault();
+		dragging = false;
+		if (room && e.dataTransfer?.files.length) sendFiles(e.dataTransfer.files);
+	}
+
+	/** Fits an image inside 320×320 (at least 64 wide) keeping its shape, so the layout doesn't jump. */
+	const fit = (w: number, h: number) => Math.round(Math.max(64, Math.min(320, w, (320 * w) / h)));
 
 	onMount(() => {
 		let closed = false;
@@ -176,10 +230,22 @@
 	<ChatBackdrop class="absolute inset-0 -z-10" />
 {/if}
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (viewer = null)} />
+
 <div class={['mx-auto flex h-dvh flex-col', overlay ? 'p-1' : 'max-w-3xl sm:p-4']}>
 	<section
+		aria-label="Chat"
+		ondragover={(e) => {
+			if (!room || !e.dataTransfer?.types.includes('Files')) return;
+			e.preventDefault();
+			dragging = true;
+		}}
+		ondragleave={(e) => {
+			if (!e.currentTarget.contains(e.relatedTarget as Node)) dragging = false;
+		}}
+		ondrop={onDrop}
 		class={[
-			'flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border duration-300 fade-in motion-reduce:animate-none',
+			'relative flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border duration-300 fade-in motion-reduce:animate-none',
 			overlay
 				? 'rounded-2xl border bg-background/75 shadow-lg'
 				: 'bg-card slide-in-from-bottom-1 sm:rounded-2xl sm:border sm:shadow-sm'
@@ -298,13 +364,41 @@
 														{#if m.relayed}<span>· earlier</span>{/if}
 													</Message.Header>
 												{/if}
-												<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
-													<Bubble.Content
-														class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
+												{#if m.image}
+													<button
+														type="button"
+														onclick={() => (viewer = m.image?.url ?? null)}
+														class={[
+															'relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none',
+															m.mine ? 'self-end' : 'self-start'
+														]}
+														style:width="{fit(m.image.w, m.image.h)}px"
+														style:aspect-ratio="{m.image.w} / {m.image.h}"
+														aria-label="Open image{m.mine ? '' : ` from ${m.name}`}"
 													>
-														{m.text}
-													</Bubble.Content>
-												</Bubble.Root>
+														<img
+															src={m.image.url}
+															alt=""
+															class={['size-full object-cover', m.pending && 'opacity-60']}
+														/>
+														{#if m.pending}
+															<span
+																class="absolute right-2 bottom-2 flex size-6 items-center justify-center rounded-full bg-background/80"
+																title="Sending"
+															>
+																<Spinner class="size-3.5" />
+															</span>
+														{/if}
+													</button>
+												{:else}
+													<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
+														<Bubble.Content
+															class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
+														>
+															{m.text}
+														</Bubble.Content>
+													</Bubble.Root>
+												{/if}
 											</Message.Content>
 										</Message.Root>
 									</MessageScroller.Item>
@@ -347,6 +441,28 @@
 			onsubmit={send}
 			class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
 		>
+			<input
+				bind:this={fileInput}
+				type="file"
+				accept={IMAGE_TYPES.join(',')}
+				multiple
+				hidden
+				onchange={(e) => {
+					sendFiles([...(e.currentTarget.files ?? [])]);
+					e.currentTarget.value = '';
+				}}
+			/>
+			<Button
+				variant="ghost"
+				size="icon"
+				class="size-10 shrink-0 rounded-full text-muted-foreground"
+				disabled={!room}
+				onclick={() => fileInput?.click()}
+				aria-label="Attach image"
+				title="Send an image or GIF"
+			>
+				<ImagePlus />
+			</Button>
 			<Input
 				bind:value={text}
 				placeholder={room ? 'Message' : 'Connecting…'}
@@ -354,6 +470,7 @@
 				autocomplete="off"
 				maxlength={MAX_TEXT}
 				disabled={!room}
+				onpaste={onPaste}
 				class="h-10"
 			/>
 			<Button
@@ -367,5 +484,27 @@
 				<SendHorizontal />
 			</Button>
 		</form>
+
+		{#if dragging}
+			<div
+				class="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-foreground/20 bg-background/80 text-sm text-muted-foreground"
+				transition:fade={{ duration: 120 }}
+			>
+				Drop an image to send it
+			</div>
+		{/if}
 	</section>
 </div>
+
+{#if viewer}
+	<!-- Full-size image viewer: click anywhere or press Escape to close. -->
+	<button
+		type="button"
+		class="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-4"
+		onclick={() => (viewer = null)}
+		aria-label="Close image"
+		transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}
+	>
+		<img src={viewer} alt="" class="max-h-full max-w-full rounded-lg object-contain" />
+	</button>
+{/if}

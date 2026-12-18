@@ -8,6 +8,10 @@ export const MAX_NAME = 40;
 export const MAX_MESSAGES = 500;
 /** How many past messages we hand a peer that joins late. */
 export const MAX_HISTORY = 100;
+/** Largest image a peer may send us (bytes). Checked before the transfer is accepted. */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
 
 export type ChatMessage = {
 	/** Local render key, never peer-supplied (collisions would crash the keyed {#each}). */
@@ -22,7 +26,13 @@ export type ChatMessage = {
 	mine: boolean;
 	/** Came from another peer's history, so the name is as reported by that peer. */
 	relayed: boolean;
+	/** Image message: a local blob: URL (never a peer-supplied URL) and its size for layout. */
+	image?: { url: string; w: number; h: number };
+	/** Our own message still being delivered. */
+	pending?: boolean;
 };
+
+export type WireImageMeta = { id: string; ts: number; w: number; h: number };
 
 export type WireChat = { id: string; text: string; ts: number };
 export type WireHistoryItem = { id: string; name: string; text: string; ts: number };
@@ -80,6 +90,33 @@ export function cleanTs(v: unknown, now = Date.now()): number {
 
 export function cleanId(v: unknown): string | null {
 	return typeof v === 'string' && ID_RE.test(v) ? v : null;
+}
+
+/**
+ * Identifies an image by its magic bytes; never trust a peer's declared type.
+ * Only raster formats: SVG can carry scripts and is never accepted.
+ */
+export function sniffImage(b: Uint8Array): ImageType | null {
+	const at = (i: number, ...v: number[]) => v.every((x, j) => b[i + j] === x);
+	if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+	if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+	if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif';
+	if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+	return null;
+}
+
+/** Display size hint from a peer: only used for layout, so clamp to something sane. */
+export function cleanDim(v: unknown): number {
+	const n = Math.round(Number(v));
+	return Number.isFinite(n) && n >= 1 ? Math.min(n, 10_000) : 1;
+}
+
+export function parseImageMeta(v: unknown, now = Date.now()): WireImageMeta | null {
+	if (!v || typeof v !== 'object') return null;
+	const o = v as Record<string, unknown>;
+	const id = cleanId(o.id);
+	if (!id) return null;
+	return { id, ts: cleanTs(o.ts, now), w: cleanDim(o.w), h: cleanDim(o.h) };
 }
 
 /** Parses one history item; returns null if it's junk. */
