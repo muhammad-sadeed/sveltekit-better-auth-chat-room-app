@@ -62,6 +62,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — fix: Mongo client stuck after a failed connect (Claude)
+
+- Prod 500s ("Topology is closed"): Atlas was briefly unreachable (`ReplicaSetNoPrimary`), the driver's failed auto-connect left a closed topology on the cached client, so every later query on that warm instance failed. `mongo.ts` now reconnects on `topologyClosed` (1s later, retries until Atlas is back). Reproduced with a simulated DNS outage: before stuck, after recovers on next query.
+
 ### 2026-12-18 — release v0.0.4 (Claude)
 
 - First Android APK (GitHub Releases, signed in CI) alongside the Windows build.
