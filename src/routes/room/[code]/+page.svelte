@@ -4,7 +4,17 @@
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { toast } from 'svelte-sonner';
-	import { Check, Copy, LogOut, MessagesSquare, RotateCw, SendHorizontal } from '@lucide/svelte';
+	import {
+		Check,
+		Copy,
+		LogOut,
+		Maximize2,
+		MessagesSquare,
+		PictureInPicture2,
+		RotateCw,
+		SendHorizontal
+	} from '@lucide/svelte';
+	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
@@ -24,14 +34,33 @@
 	let online = $state(true);
 	let hadPeers = $state(false);
 	let copied = $state(false);
+	let canPopOut = $state(false);
+
+	// Desktop pop-out window: see-through, chat only (see electron/main.mjs `overlay:open`).
+	const overlay = page.url.searchParams.has('overlay');
+
+	/** Messages to carry into the other desktop window. */
+	const snapshot = () =>
+		(room?.messages ?? []).map(({ id, name, text, ts, mine }) => ({ id, name, text, ts, mine }));
+
+	async function popOut() {
+		await window.desktop?.overlay?.open(data.code, snapshot());
+	}
+
+	function expand() {
+		window.desktop?.overlay?.close(snapshot());
+	}
 
 	onMount(() => {
 		let closed = false;
+		canPopOut = !overlay && !!window.desktop?.overlay;
+		if (overlay) document.documentElement.classList.add('overlay');
 		const getTicket = () => roomTicket({ code: data.code, peerId: selfId });
 		getTicket()
 			.then((ticket) => {
 				if (closed) return;
 				room = new Room({ ...data, ticket });
+				return window.desktop?.overlay?.takeHandoff(data.code).then((m) => room?.seed(m));
 			})
 			.catch((err) => {
 				console.error('Failed to join room:', err);
@@ -54,6 +83,7 @@
 			clearInterval(refresh);
 			removeEventListener('online', setOnline);
 			removeEventListener('offline', setOnline);
+			document.documentElement.classList.remove('overlay');
 			room?.close();
 		};
 	});
@@ -129,63 +159,113 @@
 	<title>Room {data.code} · P2P Chat</title>
 </svelte:head>
 
-<ChatBackdrop class="absolute inset-0 -z-10" />
+{#snippet statusDot()}
+	<span
+		class={[
+			'size-2 shrink-0 rounded-full transition-colors duration-300',
+			status.tone === 'live' && 'bg-emerald-500',
+			status.tone === 'pending' && 'animate-pulse bg-amber-500 motion-reduce:animate-none',
+			status.tone === 'idle' && 'bg-muted-foreground/40',
+			status.tone === 'error' && 'bg-destructive'
+		]}
+		aria-hidden="true"
+	></span>
+{/snippet}
 
-<div class="mx-auto flex h-dvh max-w-3xl flex-col sm:p-4">
+{#if !overlay}
+	<ChatBackdrop class="absolute inset-0 -z-10" />
+{/if}
+
+<div class={['mx-auto flex h-dvh flex-col', overlay ? 'p-1' : 'max-w-3xl sm:p-4']}>
 	<section
-		class="flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border bg-card duration-300 fade-in slide-in-from-bottom-1 motion-reduce:animate-none sm:rounded-2xl sm:border sm:shadow-sm"
+		class={[
+			'flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border duration-300 fade-in motion-reduce:animate-none',
+			overlay
+				? 'rounded-2xl border bg-background/75 shadow-lg'
+				: 'bg-card slide-in-from-bottom-1 sm:rounded-2xl sm:border sm:shadow-sm'
+		]}
 	>
-		<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
-			<div class="flex min-w-0 flex-col gap-1">
-				<button
-					type="button"
-					onclick={copyCode}
-					title="Copy room code"
-					class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+		{#if overlay}
+			<!-- Frameless window: this bar is the drag handle. -->
+			<header
+				class="flex h-8 shrink-0 items-center justify-between gap-2 pr-1 pl-3 [-webkit-app-region:drag]"
+			>
+				<span class="flex items-center" title="{status.label}{peerNames ? ` · ${peerNames}` : ''}">
+					{@render statusDot()}
+					<span class="sr-only" role="status">{status.label}</span>
+				</span>
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					class="text-muted-foreground [-webkit-app-region:no-drag]"
+					onclick={expand}
+					title="Back to full window"
+					aria-label="Back to full window"
 				>
-					<span class="font-mono text-base font-medium tracking-wider tabular-nums">
-						{prettyCode}
-					</span>
-					<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
-						{#if copied}
-							<Check class="absolute inset-0 size-4" />
-						{:else}
-							<Copy class="absolute inset-0 size-4" />
-						{/if}
-					</span>
-					<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
-				</button>
-				<p
-					class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
-					title={peerNames}
-					role="status"
-				>
-					<span
-						class={[
-							'size-2 shrink-0 rounded-full transition-colors duration-300',
-							status.tone === 'live' && 'bg-emerald-500',
-							status.tone === 'pending' && 'animate-pulse bg-amber-500 motion-reduce:animate-none',
-							status.tone === 'idle' && 'bg-muted-foreground/40',
-							status.tone === 'error' && 'bg-destructive'
-						]}
-						aria-hidden="true"
-					></span>
-					<span class="truncate">{status.label}</span>
-				</p>
-			</div>
-			<div class="flex shrink-0 items-center gap-1">
-				<AlwaysOnTopToggle variant="ghost" size="icon-sm" />
-				<Button variant="ghost" size="sm" href="/" class="text-muted-foreground">
-					<LogOut />
-					Leave
+					<Maximize2 />
 				</Button>
-			</div>
-		</header>
+			</header>
+		{:else}
+			<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
+				<div class="flex min-w-0 flex-col gap-1">
+					<button
+						type="button"
+						onclick={copyCode}
+						title="Copy room code"
+						class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+					>
+						<span class="font-mono text-base font-medium tracking-wider tabular-nums">
+							{prettyCode}
+						</span>
+						<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
+							{#if copied}
+								<Check class="absolute inset-0 size-4" />
+							{:else}
+								<Copy class="absolute inset-0 size-4" />
+							{/if}
+						</span>
+						<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
+					</button>
+					<p
+						class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
+						title={peerNames}
+						role="status"
+					>
+						{@render statusDot()}
+						<span class="truncate">{status.label}</span>
+					</p>
+				</div>
+				<div class="flex shrink-0 items-center gap-1">
+					{#if canPopOut}
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="text-muted-foreground"
+							onclick={popOut}
+							disabled={!room}
+							title="Pop out chat"
+							aria-label="Pop out chat"
+						>
+							<PictureInPicture2 />
+						</Button>
+					{/if}
+					<AlwaysOnTopToggle variant="ghost" size="icon-sm" />
+					<Button variant="ghost" size="sm" href="/" class="text-muted-foreground">
+						<LogOut />
+						Leave
+					</Button>
+				</div>
+			</header>
+		{/if}
 
 		<MessageScroller.Provider autoScroll>
 			<MessageScroller.Root class="min-h-0 flex-1">
 				<MessageScroller.Viewport>
-					<MessageScroller.Content class="gap-1 px-4 py-6" role="log" aria-live="polite">
+					<MessageScroller.Content
+						class={['gap-1', overlay ? 'px-3 py-2' : 'px-4 py-6']}
+						role="log"
+						aria-live="polite"
+					>
 						{#if failed}
 							<div class="m-auto flex max-w-xs flex-col items-center gap-3 text-center">
 								<p class="text-sm text-muted-foreground">
@@ -241,15 +321,19 @@
 									</span>
 									<div class="flex flex-col gap-1">
 										<p class="font-medium">No messages yet</p>
-										<p class="text-sm text-muted-foreground">
-											Share <span class="font-mono text-foreground">{prettyCode}</span> so others can
-											join. Messages go straight between browsers and aren't stored.
-										</p>
+										{#if !overlay}
+											<p class="text-sm text-muted-foreground">
+												Share <span class="font-mono text-foreground">{prettyCode}</span> so others can
+												join. Messages go straight between browsers and aren't stored.
+											</p>
+										{/if}
 									</div>
-									<Button variant="outline" size="sm" onclick={copyCode}>
-										{#if copied}<Check />{:else}<Copy />{/if}
-										{copied ? 'Copied' : 'Copy code'}
-									</Button>
+									{#if !overlay}
+										<Button variant="outline" size="sm" onclick={copyCode}>
+											{#if copied}<Check />{:else}<Copy />{/if}
+											{copied ? 'Copied' : 'Copy code'}
+										</Button>
+									{/if}
 								</div>
 							{/each}
 						{/if}
@@ -259,7 +343,10 @@
 			</MessageScroller.Root>
 		</MessageScroller.Provider>
 
-		<form onsubmit={send} class="flex items-center gap-2 border-t px-3 py-3">
+		<form
+			onsubmit={send}
+			class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
+		>
 			<Input
 				bind:value={text}
 				placeholder={room ? 'Message' : 'Connecting…'}

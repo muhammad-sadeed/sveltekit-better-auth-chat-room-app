@@ -12,6 +12,11 @@ contextBridge.exposeInMainWorld('desktop', {
 	getAlwaysOnTop: () => ipcRenderer.invoke('window:get-always-on-top'),
 	setAlwaysOnTop: (value) => ipcRenderer.invoke('window:set-always-on-top', Boolean(value)),
 	getVersion: () => ipcRenderer.invoke('app:get-version'),
+	overlay: {
+		open: (code, messages) => ipcRenderer.invoke('overlay:open', String(code), messages),
+		close: (messages) => ipcRenderer.invoke('overlay:close', messages),
+		takeHandoff: (code) => ipcRenderer.invoke('overlay:take-handoff', String(code))
+	},
 	updates: {
 		getState: () => ipcRenderer.invoke('update:get-state'),
 		check: () => ipcRenderer.invoke('update:check'),

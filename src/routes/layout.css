@@ -152,3 +152,9 @@
 		animation: none;
 	}
 }
+
+/* Desktop pop-out chat window is see-through: only the chat panel paints. */
+html.overlay,
+html.overlay body {
+	background: transparent;
+}
