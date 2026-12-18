@@ -4,6 +4,9 @@
 	"version": "0.0.1",
 	"author": "Muhammad Sadeed",
 	"type": "module",
+	"engines": {
+		"node": "22.x || 24.x"
+	},
 	"main": "electron/main.mjs",
 	"scripts": {
 		"dev": "vite dev",
@@ -16,6 +19,7 @@
 		"electron:dist:all": "electron-builder --mac --win --publish never",
 		"icon": "bun run electron/build/generate-icon.mjs",
 		"prepare": "svelte-kit sync || echo ''",
+		"test": "bun test src",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
@@ -75,6 +79,7 @@
 		"@sveltejs/kit": "^3.0.0",
 		"@sveltejs/vite-plugin-svelte": "^7.2.0",
 		"@tailwindcss/vite": "^4.3.0",
+		"@types/bun": "^1.4.5",
 		"@types/node": "^24",
 		"bits-ui": "^2.18.0",
 		"cn": "^0.3.0",
@@ -107,6 +112,7 @@
 	"dependencies": {
 		"better-auth": "^1.7.10",
 		"electron-updater": "^6.8.9",
+		"falling-leaves": "^0.1.0",
 		"mode-watcher": "^1.1.0",
 		"mongodb": "^7.7.0",
 		"trystero": "^0.26.0",

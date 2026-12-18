@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
 import electronUpdater from 'electron-updater';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -142,16 +142,35 @@ function setupAutoUpdates() {
 
 // Desktop-only: "always on top" is driven from the renderer via the preload
 // bridge. The web build never loads a preload, so it can't reach these handlers.
-ipcMain.handle('window:get-always-on-top', () => win?.isAlwaysOnTop() ?? false);
-ipcMain.handle('window:set-always-on-top', (_event, value) => {
+const APP_ORIGIN = new URL(isDev ? DEV_URL : PROD_URL).origin;
+
+/** @param {string} url */
+const originOf = (url) => {
+	try {
+		return new URL(url).origin;
+	} catch {
+		return null;
+	}
+};
+
+// The window can navigate to Google during OAuth; only our own pages may use the bridge.
+/** @param {string} channel @param {(event: Electron.IpcMainInvokeEvent, ...args: any[]) => any} fn */
+const handle = (channel, fn) =>
+	ipcMain.handle(channel, (event, ...args) => {
+		if (originOf(event.senderFrame?.url ?? '') !== APP_ORIGIN) throw new Error('Forbidden');
+		return fn(event, ...args);
+	});
+
+handle('window:get-always-on-top', () => win?.isAlwaysOnTop() ?? false);
+handle('window:set-always-on-top', (_event, value) => {
 	win?.setAlwaysOnTop(Boolean(value));
 	return win?.isAlwaysOnTop() ?? false;
 });
 
 // Desktop-only update bridge (see electron/preload.cjs and DesktopUpdate.svelte).
-ipcMain.handle('app:get-version', () => app.getVersion());
-ipcMain.handle('update:get-state', () => updateStatus);
-ipcMain.handle('update:check', async () => {
+handle('app:get-version', () => app.getVersion());
+handle('update:get-state', () => updateStatus);
+handle('update:check', async () => {
 	if (canAutoUpdate && !downloading) {
 		try {
 			await autoUpdater.checkForUpdates();
@@ -161,7 +180,7 @@ ipcMain.handle('update:check', async () => {
 	}
 	return updateStatus;
 });
-ipcMain.handle('update:download', async () => {
+handle('update:download', async () => {
 	if (!canAutoUpdate || updateStatus.state !== 'available') return;
 	downloading = true;
 	try {
@@ -172,7 +191,7 @@ ipcMain.handle('update:download', async () => {
 		console.warn('[updater] download failed:', error?.message ?? error);
 	}
 });
-ipcMain.handle('update:install', () => {
+handle('update:install', () => {
 	if (!canAutoUpdate) return;
 	// Closes the app, runs the installer, and relaunches on Windows/macOS.
 	autoUpdater.quitAndInstall();
@@ -194,24 +213,55 @@ function createWindow(url) {
 		}
 	});
 
-	// Keep app-origin and OAuth popups inside Electron (they share the session,
-	// so sign-in cookies land in the app), send other external links to the browser.
-	const allowedPopupPrefixes = isDev ? [DEV_URL] : [PROD_URL, 'https://accounts.google.com'];
-	win.webContents.setWindowOpenHandler(({ url: openUrl }) => {
-		if (allowedPopupPrefixes.some((prefix) => openUrl.startsWith(prefix))) {
-			return { action: 'allow' };
-		}
-		shell.openExternal(openUrl);
-		return { action: 'deny' };
-	});
-
 	win.loadURL(url);
 }
 
-app.whenReady().then(() => {
-	setupAutoUpdates();
-	createWindow(isDev ? DEV_URL : PROD_URL);
+// Guards go on every web contents (main window and any popup it opens), not just `win`.
+// Compare exact origins: a prefix check would also match e.g. `https://<app>.vercel.app.evil.com`.
+const inAppOrigins = [APP_ORIGIN, 'https://accounts.google.com'];
+// Only hand web links to the OS; file:, smb:, custom schemes etc. can launch local programs.
+const openOutside = (/** @type {string} */ url) => {
+	if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+};
+app.on('web-contents-created', (_event, contents) => {
+	// Keep app-origin and OAuth popups inside Electron (they share the session,
+	// so sign-in cookies land in the app), send other external links to the browser.
+	contents.setWindowOpenHandler(({ url }) => {
+		if (inAppOrigins.includes(originOf(url) ?? '')) return { action: 'allow' };
+		openOutside(url);
+		return { action: 'deny' };
+	});
+	// In-window navigation may only go to our app or Google sign-in; everything else opens in the browser.
+	contents.on('will-navigate', (event, url) => {
+		if (inAppOrigins.includes(originOf(url) ?? '')) return;
+		event.preventDefault();
+		openOutside(url);
+	});
 });
+
+// One window only: a second launch focuses the existing one.
+if (!app.requestSingleInstanceLock()) {
+	app.quit();
+} else {
+	app.on('second-instance', () => {
+		if (!win) return;
+		if (win.isMinimized()) win.restore();
+		win.focus();
+	});
+
+	app.whenReady().then(() => {
+		setupAutoUpdates();
+		// Chat uses data channels only: no camera/mic/location/notifications. Clipboard write is for "Copy code".
+		const allowed = (/** @type {string} */ perm, /** @type {string} */ origin) =>
+			perm === 'clipboard-sanitized-write' && originOf(origin) === APP_ORIGIN;
+		// requestingUrl is the frame asking (an iframe must not inherit the top page's grant).
+		session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) =>
+			cb(allowed(perm, details.requestingUrl))
+		);
+		session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => allowed(perm, origin));
+		createWindow(isDev ? DEV_URL : PROD_URL);
+	});
+}
 
 app.on('window-all-closed', () => {
 	app.quit();

@@ -1,0 +1,138 @@
+# P2P Chat (sv-better-auth)
+
+Authenticated peer-to-peer chat rooms. Server handles auth + room codes only; messages go browser-to-browser over WebRTC.
+
+## Stack
+
+- SvelteKit 3 (Svelte 5 runes, `experimental.async`, remote functions), adapter-vercel
+- better-auth (email/password + Google) on MongoDB
+- trystero (WebRTC, room password derived server-side) — `src/lib/chat/room.svelte.ts`
+- Tailwind 4 + shadcn-svelte components in `src/lib/components/ui` (generated; don't hand-format)
+- Electron shell (`electron/`) that loads the hosted site — no secrets in the desktop bundle
+
+## Commands
+
+Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lockfile).
+
+| Task         | Command                                                               |
+| ------------ | --------------------------------------------------------------------- |
+| Dev server   | `bun run dev`                                                         |
+| Typecheck    | `bun run check` (must be 0 errors)                                    |
+| Unit tests   | `bun run test` (`bun test src`, files `*.test.ts`)                    |
+| Lint         | `bun run lint`                                                        |
+| Build        | `bun run build` — needs Node 22 or 24 (adapter-vercel rejects others) |
+| Desktop dev  | `bun run electron:dev`                                                |
+| Desktop dist | `bun run electron:dist` / `electron:dist:win`                         |
+
+## Layout
+
+- `src/lib/auth.remote.ts`, `src/lib/rooms.remote.ts` — remote functions (forms/queries)
+- `src/lib/server/` — auth, mongo client, rooms collection (`{ _id: code, ownerId, createdAt }`)
+- `src/routes/room/[code]/+page.server.ts` — checks room exists (and bumps `lastUsedAt`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
+- `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
+- `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
+- `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
+- `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
+- `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
+
+## Conventions
+
+- Imports use `#lib/...` with explicit `.ts` extension for TS files (`#lib/chat/room.svelte.ts`).
+- Use theme tokens (`bg-card`, `bg-background`, `text-muted-foreground`), never hardcoded hex — app has light/dark toggle.
+- Treat everything from peers as untrusted: cap sizes, never use peer-supplied ids as `{#each}` keys, render text only (no `{@html}`).
+- Electron: compare URLs by exact `origin`, never `startsWith`. Only `http(s)` goes to `shell.openExternal`. New IPC handlers go through the `handle()` wrapper (rejects non-app origins).
+- `DesktopUpdateStatus` lives in both `src/app.d.ts` and `electron/main.mjs` — keep in sync.
+- Server actions that a stranger can spam (auth, room create/join/ticket) go through `rateLimit`. `auth.api.*` calls skip better-auth's own limiter.
+- CI (`.github/workflows/ci.yml`) runs check/test/lint/build; desktop releases publish only on `v*` tags.
+- Log every change set in the Changelog below (newest first).
+
+## How identity works
+
+1. Client calls `roomTicket({ code, peerId: selfId })` (remote command). Server signs `{code, peerId, userId, name, exp}` with Ed25519.
+2. On peer join, each side sends its ticket in `hello`. Receivers verify signature, room code, expiry, and that `peerId` matches the sender, so a ticket can't be replayed by someone else.
+3. Displayed names come only from verified tickets; chat messages carry no name. Failed verification shows "Unverified peer".
+
+## Known gaps / ideas
+
+- History relayed to late joiners carries names as reported by the relaying (verified) peer; per-message signatures would close this. Marked "· earlier" in UI.
+- History only exists while at least one peer stays in the room (nothing stored server-side, by design).
+- No email verification (no mail provider yet): anyone can sign up with any name, so a "verified" name means "this account", not "this person". Google sign-in is the stronger identity.
+- Signaling uses trystero's default public Nostr relays (no SLA). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
+- Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
+
+## Changelog
+
+### 2026-12-18 — agent-run E2E + fixes (Claude)
+
+- **E2E (headless Chromium, real Mongo + signaling, 3 test accounts, cleaned up after)**: 13/13 pass — signup, generic wrong-password error, 10-char room codes, lowercase join, verified names both ways, late-joiner history deduped, legacy 6-char room, malformed code → 404, security headers, offline banner, peer-left status, sign-in limits (10 per IP+email / 20 per IP), light mode. Peer flood not tested.
+- **Electron smoke (Playwright `_electron`)**: 16/16 after fix — permissions denied (mic/cam/notifications/geo), clipboard write ok, external/`file:`/`smb:`/lookalike navigation blocked, Google allowed, bridge forbidden off-origin, single instance.
+- Fix: popups skipped the navigation/window-open guards (were only on the main window) → moved to `app.on('web-contents-created')`. Clipboard permission checked against the requesting frame, not the top page.
+- Fix: rate-limited forms (sign-in/up, create/join room) return `{ error }` (toast/inline) instead of replacing the page with a bare 429. `overLimit()` for forms, `rateLimit()` (throws) for loads/commands.
+- Added themed `src/routes/+error.svelte`. Home copy no longer says "6-character".
+- Seen, not fixed: trystero's default relay list includes dead relays (`relay.aarpia.com`), so console noise; clicking "Sign up" before hydration does nothing.
+
+### 2026-12-18 — production hardening (Claude, via 3 audit agents)
+
+**Server**
+
+- Rate limits (Mongo, shared across instances): sign-in 20/10min per IP + 10/10min per IP+email (email-only key would let strangers lock owners out), sign-up 20/h per IP, room create 20/h, join + room page 30/10min, ticket 60/10min per user. better-auth HTTP limiter switched from per-instance memory to `database` storage.
+- Room codes 6 → 10 chars (50 bits); alphabet now 32 chars (added `L`) so no modulo bias. Old 6-char rooms still open. Room page rejects malformed codes before hitting the DB.
+- Sign-in errors are generic ("Invalid email or password"); non-better-auth errors logged, not shown.
+- Mongo client cached in prod too (warm serverless reuse), pool capped at 10.
+- `localhost:5173` trusted origin only in dev. Security headers: `X-Frame-Options`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`.
+- Deleting an account deletes the rooms it owns; a session older than 24h gets "Sign in again" instead of a 500 (better-auth freshness check). No UI calls `deleteAccount` yet.
+
+**Client (P2P)**
+
+- `maxReceiveBytes` 2 MiB (default was 256 MiB per frame → tab OOM). Per-peer limits: 20 chats/5s, 3 history frames/min. One `hello` per peer.
+- Late-joiner history no longer dropped by a race: history waits for that peer's ticket verification.
+- Dedupe set bounded. Names strip control/bidi chars. `crypto.randomUUID` fallback for non-secure contexts.
+- Ticket refreshed every 12h. Status shows offline and "connection dropped" states. Message list `role="log"`, status `role="status"`. Can't send before the room is ready.
+- +4 tests (20 total).
+
+**Deploy / desktop**
+
+- New `ci.yml` (check, test, lint, build on Node from `.nvmrc`). `engines` + `.nvmrc` (24). Frozen lockfile in CI.
+- Windows release workflow publishes only from `v*` tags (manual branch runs build artifacts only), since releases auto-update every client.
+- Electron: denies all web permissions except clipboard write on the app origin; `will-navigate` keeps the window on app/Google origins and opens the rest externally.
+- `.env.example`, README rewritten. Prettier ignores build dirs and generated `components/ui`.
+
+### 2026-12-18 — follow-up: gaps closed (Claude)
+
+- **Verified peer names**: server-signed Ed25519 tickets bound to room + trystero peer id (see "How identity works"). New `roomTicket` remote command, `src/lib/server/tickets.ts`, `ticketKey` in room page data.
+- **History for late joiners**: on peer join, each peer sends its last 100 messages (`history` action). Receiver accepts only from verified peers, dedupes by wire id, sorts by time, clamps future timestamps.
+- **Room expiry**: rooms get `lastUsedAt` (set on create/join/open); TTL index deletes rooms idle 30 days. Old rooms without the field get it on next open.
+- **Tests**: `bun run test` — 16 unit tests for sanitizers, merge/dedupe/cap, and tickets (valid, tampered, replayed, wrong room, expired, wrong key, junk). Added `@types/bun`, `bun` in tsconfig `types`.
+- **Lint**: scoped eslint-disable for generated link button; `bun run lint` on `src`/`electron` is clean.
+- **E2E verified** (headless Chromium, 3 accounts, real signaling): signup, create/join (lowercase code), peers connect, messages both ways, verified names, light-mode room, leaves behind UI, late joiner gets deduped history. 17/17 passed; test accounts deleted after.
+- UI: room message input uses default input style (was invisible on white in light mode); "· earlier" label spacing; "Couldn't join" state if ticket fetch fails.
+
+### 2026-12-18 — audit & fixes (Claude)
+
+**Bugs**
+
+- Home: page content was outside `<svelte:boundary>`, so the skeleton `pending` snippet never rendered. Content moved inside.
+- Home: `fallingLeaves` action passed the DOM node as options → full-page canvas at z-index 9999 drawn over the UI; also leaked if unmounted before the lazy import resolved. Rewritten against the real `falling-leaves` API, typed, rendered on its own background layer. Import path fixed (was failing `bun run check`).
+- Room: peer-supplied message `id` used as keyed-each key — duplicate/malicious id crashed the page. Ids now minted locally.
+- Room: unbounded peer text/name, non-string text, unhandled `send` promise rejections. Now capped (4000 chars text, 40 name, 500 messages kept) and errors caught.
+- Room: hardcoded `#131313`/`#0a0a0a` broke light mode → theme tokens. `h-screen` → `h-dvh` (mobile browser bars).
+- Auth: sign-in/up redirected as if successful when a non-`Error` was thrown. Now returns an error. Sign-up name trimmed, max 40.
+
+**Security**
+
+- Electron: popup allow-list used `startsWith` (`https://<app>.vercel.app.evil.com` passed). Now exact origin match.
+- Electron: `shell.openExternal` accepted any scheme (`file:`, `smb:`…). Now http(s) only.
+- Electron: IPC handlers reject calls from non-app origins (window navigates to Google during OAuth).
+- Electron: single-instance lock; second launch focuses existing window.
+- Auth cookies `sameSite: 'none'` → `'lax'` (app is first-party everywhere; blocks cross-site POST). Removed unused `myapp://*` trusted origin.
+
+**UX**
+
+- Room: connection/peer status text ("Connecting…", "Waiting for others", "1 peer"), peer names on hover, empty-state message, copy-code toast + fallback, send disabled when empty, `<title>`, message wrapping.
+- Home: sign-out button has accessible label; join placeholder no longer shows `1` (not in code alphabet).
+- Login: ASCII animation skips drawing while its panel is hidden (mobile); removed dead commented code and unused `.caret` CSS.
+
+**Housekeeping**
+
+- `bun.lock` now includes `falling-leaves`; removed stray `package-lock.json`.
+- Cleaned stale comments in `hooks.server.ts`, `mongo.ts`, `rooms.ts`.

@@ -66,7 +66,8 @@
 		let raf: number;
 		let last = 0;
 		const loop = (now: number) => {
-			if (now - last > 33) {
+			// Panel is `hidden` below lg; don't burn CPU drawing it.
+			if (now - last > 33 && panel.clientWidth > 0) {
 				art = frame(now / 1000);
 				last = now;
 			}
@@ -79,28 +80,6 @@
 			ro.disconnect();
 		};
 	});
-
-	// The ascii panel is drawn on a fixed grid so the box stays square in any monospace face.
-	// const W = 36;
-	// const row = (s = '') => `│${s.padEnd(W).slice(0, W)}│`;
-	// const rule = (l: string, m: string, r: string) => `${l}${m.repeat(W)}${r}`;
-
-	// const artBefore = [
-	// 	rule('┌', '─', '┐'),
-	// 	row('  ●  ●  ●' + ' '.repeat(18) + 'p2p chat'),
-	// 	rule('├', '─', '┤'),
-	// 	row(),
-	// 	row('  hey — are you still there?'.padEnd(33) + '◂'),
-	// 	row(),
-	// 	row('         ▸  yep. and listening.'),
-	// 	row(),
-	// 	row('  messages skip the server.'),
-	// 	row(),
-	// 	rule('├', '─', '┤'),
-	// 	'│' + '  ›  type a message…'.padEnd(33)
-	// ].join('\n');
-
-	// const artAfter = '  │\n' + rule('└', '─', '┘') + '\n';
 </script>
 
 <div class="relative flex min-h-screen items-center justify-center px-6 py-10">
@@ -255,29 +234,3 @@
 		</Card.Root>
 	</div>
 </div>
-
-<style>
-	@keyframes caret-blink {
-		0%,
-		45% {
-			opacity: 1;
-		}
-		50%,
-		95% {
-			opacity: 0;
-		}
-		100% {
-			opacity: 1;
-		}
-	}
-
-	.caret {
-		animation: caret-blink 1.1s steps(1, end) infinite;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.caret {
-			animation: none;
-		}
-	}
-</style>

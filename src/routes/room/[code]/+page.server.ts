@@ -1,13 +1,16 @@
 import { createHmac } from 'node:crypto';
 import { error, redirect } from '@sveltejs/kit';
 import { BETTER_AUTH_SECRET, TURN_URL, TURN_SECRET } from '$app/env/private';
-import { rooms } from '#lib/server/rooms.ts';
+import { ROOM_CODE, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
+import { rateLimit } from '#lib/server/ratelimit.ts';
 
 export const load = async ({ params, locals }) => {
 	if (!locals.user) redirect(303, '/login');
 
 	const code = params.code.toUpperCase();
-	if (!(await rooms.findOne({ _id: code }))) error(404, 'Room not found');
+	if (!ROOM_CODE.test(code)) error(404, 'Room not found');
+	await rateLimit(`join:${locals.user.id}`, 30, 600);
+	if (!(await touchRoom(code))) error(404, 'Room not found');
 
 	const roomKey = createHmac('sha256', BETTER_AUTH_SECRET).update(code).digest('hex');
 
@@ -21,5 +24,11 @@ export const load = async ({ params, locals }) => {
 		iceServers.push({ urls: TURN_URL.split(','), username, credential });
 	}
 
-	return { code, roomKey, iceServers, me: { id: locals.user.id, name: locals.user.name } };
+	return {
+		code,
+		roomKey,
+		iceServers,
+		ticketKey: ticketSigner.publicKey,
+		me: { id: locals.user.id, name: locals.user.name }
+	};
 };

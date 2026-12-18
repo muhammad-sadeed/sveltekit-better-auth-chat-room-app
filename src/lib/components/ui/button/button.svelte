@@ -66,6 +66,7 @@
 </script>
 
 {#if href}
+	<!-- eslint-disable svelte/no-navigation-without-resolve -- generic link button; callers pass resolved paths -->
 	<a
 		bind:this={ref}
 		data-slot="button"
@@ -83,6 +84,7 @@
 		{/if}
 		{@render children?.()}
 	</a>
+	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 {:else}
 	<button
 		bind:this={ref}

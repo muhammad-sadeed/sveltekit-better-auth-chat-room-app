@@ -1,9 +1,8 @@
 name: Build Windows EXE
 
+# Releases go out to every installed client via auto-update, so only tags publish (not every push to main).
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -22,7 +21,7 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       # Auto-update only works when the release tag matches the version that
       # electron-builder stamps into latest.yml, so releases are keyed by the
@@ -47,7 +46,11 @@ jobs:
             throw "Failed to query existing releases for tag $tag."
           }
 
-          if ($releaseTag -eq $tag) {
+          if ("${{ github.ref_type }}" -ne "tag") {
+            # Manual runs on a branch build artifacts only; publishing would auto-update every client.
+            Write-Host "Not a tag build - publish step will be skipped."
+            "publish=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          } elseif ($releaseTag -eq $tag) {
             Write-Host "Release $tag already exists - publish step will be skipped."
             "publish=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           } else {
