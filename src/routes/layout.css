@@ -127,3 +127,28 @@
 		@apply font-sans;
 	}
 }
+
+/* Page transitions: old page fades out, new one fades in and rises a few px. One easing everywhere. */
+@keyframes page-out {
+	to {
+		opacity: 0;
+	}
+}
+@keyframes page-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+::view-transition-old(root) {
+	animation: 140ms cubic-bezier(0.2, 0, 0, 1) both page-out;
+}
+::view-transition-new(root) {
+	animation: 220ms cubic-bezier(0.2, 0, 0, 1) 60ms both page-in;
+}
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation: none;
+	}
+}

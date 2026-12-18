@@ -97,7 +97,9 @@
 				class="absolute inset-0 m-0 overflow-hidden font-mono text-[12px] leading-3.5 text-foreground/50 select-none">{art}</pre>
 		</div>
 
-		<Card.Root class="rounded-none border-0 bg-transparent shadow-none ring-0">
+		<Card.Root
+			class="animate-in rounded-none border-0 bg-transparent shadow-none ring-0 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
+		>
 			<Card.Header>
 				<Card.Title>{isSignUp ? 'Create your account' : 'Welcome back'}</Card.Title>
 				<Card.Description>

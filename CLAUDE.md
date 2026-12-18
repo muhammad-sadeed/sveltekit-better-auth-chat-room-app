@@ -62,6 +62,14 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-18 — room redesign, loading states, motion (Claude)
+
+- Room page is one full-height chat window: header (code chip `JJQKX DP79T` that copies on click, connection dot + status, always-on-top, Leave), messages, composer docked inside. Edge-to-edge on mobile.
+- Messages from the same sender within 2 min group under one name + time; own messages right in primary, others muted. Empty state is an invite with copy button; failed join has "Try again".
+- Status dot: amber pulsing = connecting, green = peers here, grey = waiting, red = offline/failed.
+- Buttons: while `loading`, the spinner replaces the leading icon (`data-loading:[&>svg]:hidden`) instead of sitting beside it. `transition-all` → named properties.
+- Motion: page crossfade via View Transitions (`onNavigate` in `+layout.svelte`, keyframes in `layout.css`), messages fade+rise 180ms, one entrance on home/login/room. All off under `prefers-reduced-motion`.
+
 ### 2026-12-18 — release v0.0.2 (Claude)
 
 - Desktop release with the Electron hardening (permission denial, navigation/popup guards on every window).

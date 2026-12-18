@@ -1,13 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fly } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { toast } from 'svelte-sonner';
+	import { Check, Copy, LogOut, MessagesSquare, RotateCw, SendHorizontal } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import { selfId } from 'trystero';
-	import { Room, MAX_TEXT } from '#lib/chat/room.svelte.ts';
+	import { Room, MAX_TEXT, type ChatMessage } from '#lib/chat/room.svelte.ts';
 	import { roomTicket } from '#lib/rooms.remote.ts';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
@@ -16,11 +20,10 @@
 
 	let room: Room | undefined = $state.raw();
 	let text = $state('');
-
 	let failed = $state(false);
-
 	let online = $state(true);
 	let hadPeers = $state(false);
+	let copied = $state(false);
 
 	onMount(() => {
 		let closed = false;
@@ -66,7 +69,8 @@
 	async function copyCode() {
 		try {
 			await navigator.clipboard.writeText(data.code);
-			toast.success('Room code copied');
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
 		} catch {
 			toast.error(`Couldn't copy. Code is ${data.code}`);
 		}
@@ -81,6 +85,44 @@
 			.map((p) => p.name)
 			.join(', ')
 	);
+
+	// Two halves read like a phone number: JJQKX DP79T
+	const prettyCode = $derived(
+		`${data.code.slice(0, Math.ceil(data.code.length / 2))} ${data.code.slice(Math.ceil(data.code.length / 2))}`
+	);
+
+	type Status = { tone: 'live' | 'pending' | 'idle' | 'error'; label: string };
+	const status: Status = $derived.by(() => {
+		if (failed) return { tone: 'error', label: "Couldn't join this room" };
+		if (!room) return { tone: 'pending', label: 'Connecting' };
+		if (!online) return { tone: 'error', label: 'Offline, waiting for the network' };
+		if (peerCount > 0)
+			return { tone: 'live', label: `${peerCount} ${peerCount === 1 ? 'person' : 'people'} here` };
+		if (hadPeers) return { tone: 'idle', label: 'Everyone left. Waiting for peers' };
+		return { tone: 'idle', label: 'Waiting for others to join' };
+	});
+
+	const GROUP_MS = 2 * 60 * 1000;
+	/** Consecutive messages from the same sender within 2 minutes share one header. */
+	function startsGroup(list: ChatMessage[], i: number) {
+		const m = list[i];
+		const prev = list[i - 1];
+		return (
+			!prev ||
+			prev.mine !== m.mine ||
+			prev.name !== m.name ||
+			prev.relayed !== m.relayed ||
+			m.ts - prev.ts > GROUP_MS
+		);
+	}
+
+	const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+	const enter = $derived({
+		y: 6,
+		duration: prefersReducedMotion.current ? 0 : 180,
+		easing: cubicOut
+	});
 </script>
 
 <svelte:head>
@@ -89,71 +131,154 @@
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
-<div class="mx-auto flex h-dvh max-w-2xl flex-col gap-4 p-4">
-	<header class="flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-2">
-		<div class="min-w-0">
-			<h1 class="text-lg font-semibold">Room <span class="font-mono">{data.code}</span></h1>
-			<p class="truncate text-sm text-muted-foreground" title={peerNames} role="status">
-				{#if failed}
-					Couldn't join. Reload to try again.
-				{:else if !room}
-					Connecting…
-				{:else if !online}
-					You're offline. Waiting for the network…
-				{:else if peerCount === 0 && hadPeers}
-					Everyone left or the connection dropped. Waiting for peers…
-				{:else if peerCount === 0}
-					Waiting for others to join
-				{:else}
-					{peerCount} {peerCount === 1 ? 'peer' : 'peers'} connected
-				{/if}
-			</p>
-		</div>
-		<div class="flex shrink-0 gap-2">
-			<AlwaysOnTopToggle variant="outline" size="icon-sm" />
-			<Button variant="outline" size="sm" onclick={copyCode}>Copy code</Button>
-			<Button variant="outline" size="sm" href="/">Leave</Button>
-		</div>
-	</header>
+<div class="mx-auto flex h-dvh max-w-3xl flex-col sm:p-4">
+	<section
+		class="flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border bg-card duration-300 fade-in slide-in-from-bottom-1 motion-reduce:animate-none sm:rounded-2xl sm:border sm:shadow-sm"
+	>
+		<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
+			<div class="flex min-w-0 flex-col gap-1">
+				<button
+					type="button"
+					onclick={copyCode}
+					title="Copy room code"
+					class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+				>
+					<span class="font-mono text-base font-medium tracking-wider tabular-nums">
+						{prettyCode}
+					</span>
+					<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
+						{#if copied}
+							<Check class="absolute inset-0 size-4" />
+						{:else}
+							<Copy class="absolute inset-0 size-4" />
+						{/if}
+					</span>
+					<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
+				</button>
+				<p
+					class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
+					title={peerNames}
+					role="status"
+				>
+					<span
+						class={[
+							'size-2 shrink-0 rounded-full transition-colors duration-300',
+							status.tone === 'live' && 'bg-emerald-500',
+							status.tone === 'pending' && 'animate-pulse bg-amber-500 motion-reduce:animate-none',
+							status.tone === 'idle' && 'bg-muted-foreground/40',
+							status.tone === 'error' && 'bg-destructive'
+						]}
+						aria-hidden="true"
+					></span>
+					<span class="truncate">{status.label}</span>
+				</p>
+			</div>
+			<div class="flex shrink-0 items-center gap-1">
+				<AlwaysOnTopToggle variant="ghost" size="icon-sm" />
+				<Button variant="ghost" size="sm" href="/" class="text-muted-foreground">
+					<LogOut />
+					Leave
+				</Button>
+			</div>
+		</header>
 
-	<MessageScroller.Provider autoScroll>
-		<MessageScroller.Root class="flex-1 rounded-md border bg-background">
-			<MessageScroller.Viewport>
-				<MessageScroller.Content class="gap-4 px-3 py-4" role="log" aria-live="polite">
-					{#each room?.messages ?? [] as m (m.key)}
-						<MessageScroller.Item messageId={m.key}>
-							<Message.Root align={m.mine ? 'end' : 'start'}>
-								<Message.Content>
-									<Message.Header>
-										{m.mine ? 'You' : m.name}
-										{#if m.relayed}<span class="ml-1 text-muted-foreground">· earlier</span>{/if}
-									</Message.Header>
-									<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
-										<Bubble.Content class="break-words whitespace-pre-wrap">{m.text}</Bubble.Content
-										>
-									</Bubble.Root>
-								</Message.Content>
-							</Message.Root>
-						</MessageScroller.Item>
-					{:else}
-						<p class="m-auto py-12 text-center text-sm text-muted-foreground">
-							No messages yet. Share the code and say hi.
-						</p>
-					{/each}
-				</MessageScroller.Content>
-			</MessageScroller.Viewport>
-			<MessageScroller.Button />
-		</MessageScroller.Root>
-	</MessageScroller.Provider>
+		<MessageScroller.Provider autoScroll>
+			<MessageScroller.Root class="min-h-0 flex-1">
+				<MessageScroller.Viewport>
+					<MessageScroller.Content class="gap-1 px-4 py-6" role="log" aria-live="polite">
+						{#if failed}
+							<div class="m-auto flex max-w-xs flex-col items-center gap-3 text-center">
+								<p class="text-sm text-muted-foreground">
+									Something went wrong while joining. Check your connection and try again.
+								</p>
+								<Button variant="outline" size="sm" onclick={() => location.reload()}>
+									<RotateCw />
+									Try again
+								</Button>
+							</div>
+						{:else}
+							{@const list = room?.messages ?? []}
+							{#each list as m, i (m.key)}
+								{@const first = startsGroup(list, i)}
+								<div in:fly={enter} class={first && i > 0 ? 'pt-4' : ''}>
+									<MessageScroller.Item messageId={m.key}>
+										<Message.Root align={m.mine ? 'end' : 'start'}>
+											<Message.Content class="gap-1">
+												{#if first}
+													<Message.Header class="gap-2">
+														{#if !m.mine}
+															<span class="text-foreground/80">{m.name}</span>
+														{/if}
+														<time
+															class="font-normal tabular-nums"
+															datetime={new Date(m.ts).toISOString()}
+														>
+															{timeFmt.format(m.ts)}
+														</time>
+														{#if m.relayed}<span>· earlier</span>{/if}
+													</Message.Header>
+												{/if}
+												<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
+													<Bubble.Content
+														class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
+													>
+														{m.text}
+													</Bubble.Content>
+												</Bubble.Root>
+											</Message.Content>
+										</Message.Root>
+									</MessageScroller.Item>
+								</div>
+							{:else}
+								<div
+									class="m-auto flex max-w-xs flex-col items-center gap-3 text-center"
+									in:fly={enter}
+								>
+									<span
+										class="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
+									>
+										<MessagesSquare class="size-5" />
+									</span>
+									<div class="flex flex-col gap-1">
+										<p class="font-medium">No messages yet</p>
+										<p class="text-sm text-muted-foreground">
+											Share <span class="font-mono text-foreground">{prettyCode}</span> so others can
+											join. Messages go straight between browsers and aren't stored.
+										</p>
+									</div>
+									<Button variant="outline" size="sm" onclick={copyCode}>
+										{#if copied}<Check />{:else}<Copy />{/if}
+										{copied ? 'Copied' : 'Copy code'}
+									</Button>
+								</div>
+							{/each}
+						{/if}
+					</MessageScroller.Content>
+				</MessageScroller.Viewport>
+				<MessageScroller.Button />
+			</MessageScroller.Root>
+		</MessageScroller.Provider>
 
-	<form onsubmit={send} class="flex gap-2">
-		<Input
-			bind:value={text}
-			placeholder="Type a message"
-			aria-label="Message"
-			autocomplete="off"
-			maxlength={MAX_TEXT}
-		/>
-		<Button type="submit" disabled={!room || !text.trim()}>Send</Button>
-	</form>
+		<form onsubmit={send} class="flex items-center gap-2 border-t px-3 py-3">
+			<Input
+				bind:value={text}
+				placeholder={room ? 'Message' : 'Connecting…'}
+				aria-label="Message"
+				autocomplete="off"
+				maxlength={MAX_TEXT}
+				disabled={!room}
+				class="h-10"
+			/>
+			<Button
+				type="submit"
+				size="icon"
+				class="size-10 rounded-full"
+				disabled={!room || !text.trim()}
+				aria-label="Send"
+				title="Send"
+			>
+				<SendHorizontal />
+			</Button>
+		</form>
+	</section>
 </div>
