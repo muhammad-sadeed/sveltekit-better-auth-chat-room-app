@@ -19,4 +19,13 @@ jobs:
       - run: bun run check
       - run: bun run test
       - run: bun run lint
+      # SvelteKit validates env vars at build time; placeholders are enough, CI never connects to anything.
       - run: bun run build
+        env:
+          MONGODB_URI: mongodb://localhost:27017
+          BETTER_AUTH_SECRET: ci-placeholder-secret-at-least-32-characters
+          BETTER_AUTH_URL: http://localhost:5173
+          GOOGLE_CLIENT_ID: ci
+          GOOGLE_CLIENT_SECRET: ci
+          TURN_URL: turn:localhost:3478
+          TURN_SECRET: ci
