@@ -63,6 +63,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — release v0.0.5 (Claude)
+
+- Desktop: pop-out stays on top over fullscreen games, DM pop-out. Android APK rebuilt alongside.
+
 ### 2026-12-20 — desktop: pop-out stays on top over games, DM pop-out (Claude, via 2 agents)
 
 - Bug (Windows, Roblox): clicking the game then the chat dropped the pop-out behind the game. The default always-on-top level ('floating') loses to borderless/fullscreen apps. `pinOnTop()` now uses level `'screen-saver'` + `moveTop()`, and `keepPinned()` re-asserts on blur/focus/show for the pop-out and the main window (the toggle uses the same level). Not verifiable on macOS; needs a Windows check with a game.
