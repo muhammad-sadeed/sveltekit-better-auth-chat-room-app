@@ -3,7 +3,7 @@
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '@yusufceng1z/ding-svelte';
 	import {
 		Check,
 		Copy,

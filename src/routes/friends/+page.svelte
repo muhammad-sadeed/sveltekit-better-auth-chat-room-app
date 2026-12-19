@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ArrowLeft, Check, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '@yusufceng1z/ding-svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';

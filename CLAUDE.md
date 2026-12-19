@@ -63,6 +63,12 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-19 — toasts: svelte-sonner → Ding (Claude)
+
+- Replaced `svelte-sonner` (+ generated `components/ui/sonner`) with `@yusufceng1z/ding-svelte` 0.0.10 (MIT, zero deps, no install scripts; spring-animated toast that morphs in place). `<Toaster position="bottom-right" />` in `+layout.svelte`; theme follows the app's light/dark toggle via `toast.configure({ theme: mode.current })`.
+- API mostly identical. Login's plain `toast(msg)` → `toast.error`. Desktop updater: `duration: Infinity` → `0` (sticky toasts get a close button automatically), download toast now shows a progress bar; Ding has no `onDismiss`, so "Update available" is offered once per version per session instead of "until dismissed".
+- Verified: login error toast renders in light and dark, no console errors. Desktop updater toasts not exercised (need a real update).
+
 ### 2026-12-19 — database outage resilience (Claude)
 
 - Second Atlas blip in 2 days: replica set briefly had no primary (2 secondaries, 1 unknown) → every signed-in page 500'd, recovered in ~2 min.
