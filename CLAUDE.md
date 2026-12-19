@@ -32,6 +32,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
 - `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
 - `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
+- `src/lib/server/email.ts` (Resend over fetch; dev without `RESEND_API_KEY` logs the code), `pending-verify.ts` (binds a code to the signing-up browser)
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
@@ -57,11 +58,21 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 - History relayed to late joiners carries names as reported by the relaying (verified) peer; per-message signatures would close this. Marked "· earlier" in UI.
 - History only exists while at least one peer stays in the room (nothing stored server-side, by design).
-- No email verification (no mail provider yet): anyone can sign up with any name, so a "verified" name means "this account", not "this person". Google sign-in is the stronger identity.
+- Emails are verified (6-digit code via Resend), but display names are still self-chosen, so a "verified" name in rooms means "this account", not "this person".
+- Sign-up response time differs for new vs existing emails (we await the Resend call), so emails are enumerable by timing. An unverified squatter account blocks the real owner's Google sign-in (better-auth refuses to link to an unverified local account) until an admin deletes it. Remote functions trust the page gate for username/verification (only legacy sessions can be unverified).
 - Signaling uses trystero's default public Nostr relays (no SLA). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-20 — email verification + username before using the app (Claude, via 4 agents)
+
+- Email/password sign-up → `/verify` (6-digit code, better-auth `emailOTP`, 10 min, 5 tries, `resendStrategy: 'reuse'`) → `/welcome` (pick username) → app. Google sign-ups skip the code. Gate in `hooks.server.ts` (page requests only): unverified → `/verify?send=1&email=` (page auto-requests a code), no username → `/welcome`.
+- Email via Resend REST (`RESEND_API_KEY`, `EMAIL_FROM`), domain `site.runs-on.dev` (DNS on runs-on.dev: `resend._domainkey` TXT, `send` + `rsend` CNAMEs, `_dmarc` TXT). Missing key in prod → sign-up fails with a generic error.
+- Security review fixes: pre-hijack (someone signs up first with your email) — re-signing up an unverified email replaces the password (latest wins), and `verifyEmail` only works from the browser of the latest sign-up/sign-in (`pv` cookie ↔ hashed nonce in `pendingVerify`, TTL 1 day) or the user's own session. better-auth's HTTP `/sign-up/email`, `/sign-in/email`, `/email-otp/*`, `/verify-email`, `/send-verification-email` blocked (`ctx.request` set only for HTTP; our `auth.api.*` calls pass) so the remote functions' limits/binding can't be skipped.
+- Limits: verify 10/10min per IP+email, 30/10min per IP; resend 1/min per email, 10/h per IP.
+- Root `+layout.server.ts` load reads `url.pathname` so every client navigation hits the server gate (pages without a server load were otherwise reachable in-app). Svelte gotcha: `pattern="[0-9]{6}"` renders as `[0-9]6` (braces are expressions) — use `pattern={'…'}`; don't pass `value=` next to a remote form field's `.as()` spread (SSR 500 "Cannot redefine property: value").
+- E2E against a throwaway `mongodb-memory-server` replica set (Atlas unreachable from the dev machine; no test accounts in prod), codes read from the dev log: sign-up → code → username → app, resend reuse/cooldown, 5-try limit, pre-hijack refused, unverified sign-in, gated legacy session auto-send, direct better-auth endpoints 404, Google redirect, rooms/friends/DMs, no redirect loops, 375px light/dark. Resend key verified separately (200 to Resend's test inbox). Not verified: a real email arriving in an inbox.
 
 ### 2026-12-20 — release v0.0.5 (Claude)
 
