@@ -8,6 +8,10 @@ export const variables = defineEnvVars({
 	GOOGLE_CLIENT_SECRET: {},
 	TURN_URL: {},
 	TURN_SECRET: {},
+	/** Optional. Resend API key + sender (e.g. `P2P Chat <no-reply@name.runs-on.dev>`). Unset: dev logs codes, prod sign-up fails. */
+	/** Optional (sendEmail logs codes in dev, fails sign-up in prod without them). Unset in CI/previews. */
+	RESEND_API_KEY: { schema: (v: string | undefined) => v ?? '' },
+	EMAIL_FROM: { schema: (v: string | undefined) => v ?? '' },
 	/** Optional. Comma-separated SHA-256 signing-cert fingerprints of the Android app (assetlinks.json). */
 	ANDROID_CERT_SHA256: {
 		schema: (v: string | undefined) =>

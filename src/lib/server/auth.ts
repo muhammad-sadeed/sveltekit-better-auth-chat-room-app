@@ -1,17 +1,28 @@
 import { betterAuth } from 'better-auth/minimal';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
-import { bearer } from 'better-auth/plugins';
+import { bearer, emailOTP } from 'better-auth/plugins';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
 import { db } from './mongo.ts';
+import { sendEmail } from './email.ts';
+import { codeEmail } from './email-pure.ts';
 import {
 	BETTER_AUTH_URL,
 	BETTER_AUTH_SECRET,
 	GOOGLE_CLIENT_ID,
 	GOOGLE_CLIENT_SECRET
 } from '$app/env/private';
+
+const HTTP_BLOCKED = [
+	'/sign-up/email',
+	'/sign-in/email',
+	'/email-otp/',
+	'/forget-password/email-otp',
+	'/send-verification-email',
+	'/verify-email'
+];
 
 export const auth = betterAuth({
 	baseURL: BETTER_AUTH_URL,
@@ -23,12 +34,34 @@ export const auth = betterAuth({
 			clientSecret: GOOGLE_CLIENT_SECRET as string
 		}
 	},
-	emailAndPassword: { enabled: true },
-	plugins: [bearer(), sveltekitCookies(getRequestEvent)],
+	emailAndPassword: { enabled: true, requireEmailVerification: true },
+	emailVerification: { sendOnSignIn: true, autoSignInAfterVerification: true },
+	plugins: [
+		bearer(),
+		emailOTP({
+			otpLength: 6,
+			expiresIn: 600,
+			allowedAttempts: 5,
+			sendVerificationOnSignUp: true,
+			// Re-sending mails the same code and keeps its attempt count: 5 guesses per code, not per resend.
+			resendStrategy: 'reuse',
+			disableSignUp: true,
+			overrideDefaultEmailVerification: true,
+			async sendVerificationOTP({ email, otp, type }) {
+				if (type !== 'email-verification') throw new Error(`Unsupported OTP type: ${type}`);
+				await sendEmail({ to: email, ...codeEmail(otp) });
+			}
+		}),
+		sveltekitCookies(getRequestEvent)
+	],
 	// Profile pictures go only through uploadAvatar/removeAvatar (our stored bytes). Letting /update-user
 	// set any URL would let a user show someone else's avatar or a tracking pixel to their friends.
 	hooks: {
 		before: createAuthMiddleware(async (ctx) => {
+			// Email/password + code flows go only through our remote functions (rate limits, verify binding).
+			// ctx.request is set only for HTTP calls to /api/auth/*; our own auth.api.* calls pass.
+			if (ctx.request && HTTP_BLOCKED.some((p) => ctx.path.startsWith(p)))
+				throw new APIError('NOT_FOUND');
 			if (
 				ctx.path === '/update-user' &&
 				ctx.body &&
