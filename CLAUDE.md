@@ -63,6 +63,12 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — home: recent chats card (Claude)
+
+- `friends()` entries get `last: {text (≤140 chars), mine, ts} | null` — newest DM per conversation via one `$group` aggregate, run alongside the unread query.
+- Home page `RecentChats` card (`src/lib/components/recent-chats.svelte`, own component so its await stays inside the page's boundary): 5 newest conversations, avatar + online dot, relative time, "You: " prefix, unread bold + badge, links to the DM; empty state links to /friends. Home now polls `friends()` every 10s while visible (also keeps the nav unread badge fresh).
+- E2E (3 users, cleaned up): empty state, live arrival without reload (~7s), reply preview, ordering, 600-char truncation at 375px, HTML shown literally, light/dark.
+
 ### 2026-12-20 — admin panel + reports (Claude, via 5 agents)
 
 - Admins = better-auth user ids in env `ADMIN_USER_IDS` (comma-separated, lowercased; ids only — an unverified password sign-up could claim an email). `requireAdmin()` throws 404 for everyone else; `/admin` layout guard does the same (signed out too, no login redirect), so the panel's existence isn't revealed. Remote functions are checked individually (they're HTTP endpoints independent of the route guard).

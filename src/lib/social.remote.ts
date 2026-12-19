@@ -86,12 +86,27 @@ export const friends = query(async () => {
 	const seen = new Map(handles.map((p) => [p._id, p.lastSeen?.getTime() ?? 0]));
 	// At most DM_KEEP messages per conversation, so fetching their timestamps is cheap.
 	const accepted = docs.filter((f) => f.status === 'accepted');
-	const incomingDms = await dms
-		.find(
-			{ conv: { $in: accepted.map((f) => f._id) }, from: { $ne: user.id } },
-			{ projection: { conv: 1, ts: 1 } }
-		)
-		.toArray();
+	const convs = accepted.map((f) => f._id);
+	const [incomingDms, latestDms] = await Promise.all([
+		dms
+			.find({ conv: { $in: convs }, from: { $ne: user.id } }, { projection: { conv: 1, ts: 1 } })
+			.toArray(),
+		dms
+			.aggregate<{ _id: string; text: string; from: string; ts: Date }>([
+				{ $match: { conv: { $in: convs } } },
+				{ $sort: { conv: 1, ...NEWEST } },
+				{
+					$group: {
+						_id: '$conv',
+						text: { $first: '$text' },
+						from: { $first: '$from' },
+						ts: { $first: '$ts' }
+					}
+				}
+			])
+			.toArray()
+	]);
+	const latest = new Map(latestDms.map((m) => [m._id, m]));
 	const unread = new Map<string, number>();
 	for (const f of accepted) {
 		const seen = f.read?.[user.id] ?? new Date(0);
@@ -99,7 +114,14 @@ export const friends = query(async () => {
 	}
 	const list = { friends: [], incoming: [], outgoing: [] } as Record<
 		'friends' | 'incoming' | 'outgoing',
-		{ username: string; name: string; image: string | null; unread: number; online: boolean }[]
+		{
+			username: string;
+			name: string;
+			image: string | null;
+			unread: number;
+			online: boolean;
+			last: { text: string; mine: boolean; ts: number } | null;
+		}[]
 	>;
 	docs.forEach((f, i) => {
 		const u = handle.get(others[i]);
@@ -111,7 +133,8 @@ export const friends = query(async () => {
 			image: who?.image ?? null,
 			unread: unread.get(f._id) ?? 0,
 			// Only friends see each other's presence; requests don't reveal it.
-			online: f.status === 'accepted' && Date.now() - (seen.get(others[i]) ?? 0) < ONLINE_MS
+			online: f.status === 'accepted' && Date.now() - (seen.get(others[i]) ?? 0) < ONLINE_MS,
+			last: lastOf(latest.get(f._id), user.id)
 		};
 		if (f.status === 'accepted') list.friends.push(entry);
 		else list[f.from === user.id ? 'outgoing' : 'incoming'].push(entry);
@@ -119,6 +142,11 @@ export const friends = query(async () => {
 	list.friends.sort((a, b) => b.unread - a.unread); // stable: unread first, then newest friendship
 	return list;
 });
+
+/** Preview of a conversation's newest message (trimmed: the home page shows one line). */
+function lastOf(m: { text: string; from: string; ts: Date } | undefined, me: string) {
+	return m ? { text: m.text.slice(0, 140), mine: m.from === me, ts: m.ts.getTime() } : null;
+}
 
 export const addFriend = form(z.object({ username }), async ({ username }, issue) => {
 	const user = requireUser();

@@ -10,12 +10,30 @@
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import { LogOut, MessageCircle, Plus, LogIn, Users } from '@lucide/svelte';
 	import { friends } from '#lib/social.remote.ts';
+	import RecentChats from '#lib/components/recent-chats.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { fallingLeaves } from '#lib/actions/fallingLeaves.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
+
+	// Keep unread counts and previews fresh while the tab is visible.
+	onMount(() => {
+		const poll = () => {
+			if (document.visibilityState === 'visible')
+				friends()
+					.refresh()
+					.catch(() => {});
+		};
+		const timer = setInterval(poll, 10_000);
+		document.addEventListener('visibilitychange', poll);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', poll);
+		};
+	});
 
 	// Android widget deep links: /?action=create | /?action=join. Handled once, then dropped from the URL.
 	let createForm: HTMLFormElement | undefined = $state();
@@ -207,6 +225,8 @@
 					</form>
 				</Card.Root>
 			</div>
+
+			<RecentChats />
 
 			<p class="text-center text-xs text-muted-foreground">
 				Room messages travel directly between browsers. Direct messages are kept on the server (last
