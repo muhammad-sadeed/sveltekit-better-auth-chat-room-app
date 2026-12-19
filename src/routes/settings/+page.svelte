@@ -1,0 +1,229 @@
+<script lang="ts">
+	import { ArrowLeft, ImageUp, Trash2 } from '@lucide/svelte';
+	import { toast } from '@yusufceng1z/ding-svelte';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import Avatar from '#lib/components/avatar.svelte';
+	import { resolve } from '$app/paths';
+	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
+	import { myProfile, uploadAvatar, removeAvatar, changeUsername } from '#lib/profile.remote.ts';
+	import { getUser } from '#lib/auth.remote.ts';
+
+	const SIZE = 256;
+	let fileInput: HTMLInputElement | undefined = $state();
+	let uploadForm: HTMLFormElement | undefined = $state();
+	let preparing = $state(false);
+	let removing = $state(false);
+	let clientError = $state('');
+
+	function toBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
+		return new Promise<Blob | null>((res) => canvas.toBlob(res, type, quality));
+	}
+
+	/** Centered square crop, resized to 256x256, as WebP (JPEG if the browser can't encode WebP; PNG could exceed 200 KB). */
+	async function prepare(file: File) {
+		// Decoding a huge file can stall or crash the tab.
+		if (file.size > 25 * 1024 * 1024) throw new Error('too big');
+		const bmp = await createImageBitmap(file);
+		const side = Math.min(bmp.width, bmp.height);
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = SIZE;
+		canvas
+			.getContext('2d')!
+			.drawImage(
+				bmp,
+				(bmp.width - side) / 2,
+				(bmp.height - side) / 2,
+				side,
+				side,
+				0,
+				0,
+				SIZE,
+				SIZE
+			);
+		bmp.close();
+		let blob = await toBlob(canvas, 'image/webp', 0.85);
+		if (!blob || blob.type !== 'image/webp') blob = await toBlob(canvas, 'image/jpeg', 0.85);
+		if (!blob) throw new Error('encode');
+		const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+		return new File([blob], `avatar.${ext}`, { type: blob.type });
+	}
+
+	async function onPick() {
+		const input = fileInput;
+		const picked = input?.files?.[0];
+		if (!input || !picked) return;
+		clientError = '';
+		preparing = true;
+		try {
+			const out = await prepare(picked);
+			const dt = new DataTransfer();
+			dt.items.add(out);
+			input.files = dt.files;
+			uploadForm?.requestSubmit();
+		} catch {
+			clientError = "Couldn't read that image";
+		} finally {
+			preparing = false;
+		}
+	}
+
+	async function remove() {
+		removing = true;
+		try {
+			await removeAvatar();
+			// getUser() feeds the home nav avatar; refresh it in a fresh request so it sees the new image.
+			await Promise.all([myProfile().refresh(), getUser().refresh()]);
+			toast.success('Profile picture removed');
+		} catch (e) {
+			toast.error((e as { body?: { message?: string } })?.body?.message ?? 'Something went wrong');
+		} finally {
+			removing = false;
+		}
+	}
+</script>
+
+<svelte:head><title>Settings · P2P Chat</title></svelte:head>
+
+<ChatBackdrop class="absolute inset-0 -z-10" />
+
+<main
+	class="mx-auto flex w-full max-w-xl animate-in flex-col gap-6 px-6 py-10 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
+>
+	<div class="flex items-center gap-3">
+		<Button variant="ghost" size="icon-sm" href="/" aria-label="Back" title="Back">
+			<ArrowLeft />
+		</Button>
+		<h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
+	</div>
+
+	<svelte:boundary>
+		{#snippet pending()}
+			<Skeleton class="h-40 w-full rounded-xl" />
+			<Skeleton class="h-40 w-full rounded-xl" />
+		{/snippet}
+
+		{@const me = await myProfile()}
+
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>Profile picture</Card.Title>
+				<Card.Description>Cropped to a square. Friends see it next to your name.</Card.Description>
+			</Card.Header>
+			<Card.Content class="flex flex-col gap-3">
+				<div class="flex items-center gap-4">
+					<Avatar name={me.name} image={me.image} class="size-20 text-2xl" />
+					<div class="flex flex-wrap gap-2">
+						<Button
+							variant="outline"
+							loading={preparing || uploadAvatar.pending > 0}
+							onclick={() => fileInput?.click()}
+						>
+							<ImageUp />
+							Upload picture
+						</Button>
+						{#if me.image}
+							<Button
+								variant="ghost"
+								class="text-muted-foreground"
+								loading={removing}
+								onclick={remove}
+							>
+								<Trash2 />
+								Remove
+							</Button>
+						{/if}
+					</div>
+				</div>
+				<form
+					{...uploadAvatar.enhance(async ({ submit }) => {
+						try {
+							await submit();
+							if (uploadAvatar.fields.file.issues()?.length) return;
+							await Promise.all([myProfile().refresh(), getUser().refresh()]);
+							toast.success('Profile picture updated');
+						} catch (e) {
+							toast.error(
+								(e as { body?: { message?: string } })?.body?.message ?? "Couldn't upload that"
+							);
+						} finally {
+							if (fileInput) fileInput.value = '';
+						}
+					})}
+					bind:this={uploadForm}
+					enctype="multipart/form-data"
+					class="hidden"
+				>
+					<input
+						{...uploadAvatar.fields.file.as('file')}
+						bind:this={fileInput}
+						accept="image/png,image/jpeg,image/webp,image/gif"
+						onchange={onPick}
+					/>
+				</form>
+				{#if clientError}
+					<p class="text-sm text-destructive">{clientError}</p>
+				{/if}
+				{#each uploadAvatar.fields.file.issues() ?? [] as issue (issue.message)}
+					<p class="text-sm text-destructive">{issue.message}</p>
+				{/each}
+			</Card.Content>
+		</Card.Root>
+
+		<Card.Root>
+			{#if me.username}
+				<form {...changeUsername} class="flex flex-col gap-6">
+					<Card.Header>
+						<Card.Title>Username</Card.Title>
+						<Card.Description>
+							You're <span class="font-medium text-foreground">@{me.username}</span>
+						</Card.Description>
+					</Card.Header>
+					<Card.Content class="grid gap-2">
+						<Label for="username">New username</Label>
+						<Input
+							{...changeUsername.fields.username.as('text')}
+							id="username"
+							value={changeUsername.fields.username.value() || me.username}
+							autocomplete="off"
+							maxlength={20}
+							required
+						/>
+						{#each changeUsername.fields.username.issues() ?? [] as issue (issue.message)}
+							<p class="text-sm text-destructive">{issue.message}</p>
+						{/each}
+						<p class="text-xs text-muted-foreground">
+							3–20 letters, numbers or _. Your old name stays reserved for you for 30 days.
+						</p>
+					</Card.Content>
+					<Card.Footer>
+						<Button type="submit" class="w-full" loading={changeUsername.pending > 0}>Save</Button>
+					</Card.Footer>
+				</form>
+			{:else}
+				<Card.Header>
+					<Card.Title>Username</Card.Title>
+					<Card.Description>
+						You haven't picked one yet.
+						<a
+							href={resolve('/friends')}
+							class="font-medium text-foreground underline underline-offset-4"
+						>
+							Pick a username
+						</a>
+					</Card.Description>
+				</Card.Header>
+			{/if}
+		</Card.Root>
+
+		<div class="flex flex-col gap-1 px-1 text-sm">
+			<span class="text-muted-foreground">Name</span>
+			<span class="text-muted-foreground/80">{me.name}</span>
+			<span class="mt-2 text-muted-foreground">Email</span>
+			<span class="text-muted-foreground/80">{me.email}</span>
+		</div>
+	</svelte:boundary>
+</main>

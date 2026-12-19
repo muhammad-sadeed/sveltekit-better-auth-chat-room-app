@@ -25,7 +25,8 @@ export async function handle({ event, resolve }) {
 	const response = await svelteKitHandler({ event, resolve, auth, building: false });
 	// Clickjacking (sign-out/delete-account forms), MIME sniffing, referrer leaks of room codes.
 	response.headers.set('X-Frame-Options', 'DENY');
-	response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+	if (!response.headers.has('Content-Security-Policy'))
+		response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
 	response.headers.set('X-Content-Type-Options', 'nosniff');
 	// Routes may ask for stricter (e.g. /api/handoff: no-referrer).
 	if (!response.headers.has('Referrer-Policy'))

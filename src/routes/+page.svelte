@@ -6,6 +6,7 @@
 	import { getUser, signOut } from '#lib/auth.remote.ts';
 	import { createRoom, joinRoom } from '#lib/rooms.remote.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import Avatar from '#lib/components/avatar.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import { LogOut, MessageCircle, Plus, LogIn, Users } from '@lucide/svelte';
 	import { friends } from '#lib/social.remote.ts';
@@ -91,14 +92,15 @@
 			>
 				<MessageCircle class="size-5" />
 
-				<div class="flex items-center gap-2.5">
-					<span
-						class="flex size-7 items-center justify-center rounded-full bg-muted text-xs font-medium"
-					>
-						{(await getUser()).name?.[0]?.toUpperCase() ?? '?'}
-					</span>
+				<a
+					href={resolve('/settings')}
+					aria-label="Settings"
+					title="Settings"
+					class="flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+				>
+					<Avatar name={(await getUser()).name} image={(await getUser()).image} class="size-7" />
 					<span class="text-sm font-medium">{(await getUser()).name}</span>
-				</div>
+				</a>
 
 				<div class="flex items-center gap-2">
 					<ToggleTheme />

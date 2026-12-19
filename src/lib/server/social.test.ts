@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 // Imported from social-pure.ts: social.ts pulls in mongo.ts ($app/env/private), which bun test can't load.
-import { pairKey, USERNAME } from './social-pure.ts';
+import { pairKey, USERNAME, safeImage } from './social-pure.ts';
 
 describe('pairKey', () => {
 	test('is the same whichever side asks', () => {
@@ -48,5 +48,43 @@ describe('USERNAME', () => {
 	test('rejects unicode lookalikes and emoji', () => {
 		for (const bad of ['аbc', 'abс', 'user😀', 'café', 'ａｂｃ'])
 			expect(USERNAME.test(bad)).toBe(false);
+	});
+});
+
+describe('safeImage', () => {
+	const ME = '65f0c0ffee';
+	test("allows the owner's avatar path and Google photos", () => {
+		expect(safeImage('/api/avatar/65f0c0ffee?v=1700000000000', ME)).toBe(
+			'/api/avatar/65f0c0ffee?v=1700000000000'
+		);
+		expect(safeImage('/api/avatar/65f0c0ffee', ME)).toBe('/api/avatar/65f0c0ffee');
+		expect(safeImage('https://lh3.googleusercontent.com/a/x=s96-c', ME)).toBe(
+			'https://lh3.googleusercontent.com/a/x=s96-c'
+		);
+	});
+
+	test("rejects someone else's avatar and non-Google hosts", () => {
+		expect(safeImage('/api/avatar/deadbeef?v=1', ME)).toBeNull();
+		expect(safeImage('https://attacker.example/pixel.png', ME)).toBeNull();
+		expect(safeImage('https://googleusercontent.com.evil.com/a.png', ME)).toBeNull();
+	});
+
+	test('rejects everything else', () => {
+		for (const v of [
+			null,
+			undefined,
+			42,
+			'',
+			'http://example.com/a.png',
+			'javascript:alert(1)',
+			'data:image/png;base64,AAAA',
+			'//evil.com/a.png',
+			'/api/avatar/../../x',
+			'/api/avatar/abc?v=x',
+			'/other/path',
+			'https://a.com/ b',
+			'https://' + 'a'.repeat(600)
+		])
+			expect(safeImage(v, ME)).toBeNull();
 	});
 });
