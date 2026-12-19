@@ -15,5 +15,13 @@ export const variables = defineEnvVars({
 				.split(',')
 				.map((s) => s.trim().toUpperCase())
 				.filter(Boolean)
+	},
+	/** Optional. Comma-separated better-auth user ids allowed into /admin. Ids only, never emails. */
+	ADMIN_USER_IDS: {
+		schema: (v: string | undefined) =>
+			(v ?? '')
+				.split(',')
+				.map((s) => s.trim().toLowerCase())
+				.filter(Boolean)
 	}
 });

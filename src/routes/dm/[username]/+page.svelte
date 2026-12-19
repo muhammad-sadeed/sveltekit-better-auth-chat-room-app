@@ -4,7 +4,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { toast } from '@yusufceng1z/ding-svelte';
-	import { ArrowLeft, MessagesSquare, SendHorizontal, UserX } from '@lucide/svelte';
+	import { ArrowLeft, MessagesSquare, Flag, SendHorizontal, UserX } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -12,6 +12,7 @@
 	import * as Message from '#lib/components/ui/message/index.js';
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
+	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { dmThread, sendDm } from '#lib/social.remote.ts';
 
@@ -20,6 +21,7 @@
 	const MAX_TEXT = 4000;
 	let text = $state('');
 	let pendingSeq = 0;
+	let report: ReportDialog | undefined = $state();
 
 	// No push channel: poll while the tab is visible, and catch up right away when it comes back.
 	onMount(() => {
@@ -159,6 +161,16 @@
 						@{thread.friend.username} · {presence(thread.friend)}
 					</span>
 				</div>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					class="ml-auto text-muted-foreground"
+					aria-label="Report @{thread.friend.username}"
+					title="Report user"
+					onclick={() => report?.show({ kind: 'user', username: thread.friend.username })}
+				>
+					<Flag />
+				</Button>
 			</header>
 
 			<MessageScroller.Provider autoScroll>
@@ -185,13 +197,31 @@
 														</time>
 													</Message.Header>
 												{/if}
-												<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
-													<Bubble.Content
-														class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
-													>
-														{m.text}
-													</Bubble.Content>
-												</Bubble.Root>
+												<div class="group/msg flex items-center gap-1">
+													<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
+														<Bubble.Content
+															class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
+														>
+															{m.text}
+														</Bubble.Content>
+													</Bubble.Root>
+													{#if !m.mine && !m.id.startsWith('pending-')}
+														<button
+															type="button"
+															aria-label="Report message"
+															title="Report message"
+															class="rounded p-1 text-muted-foreground/60 transition-opacity outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 sm:opacity-0 sm:group-hover/msg:opacity-100"
+															onclick={() =>
+																report?.show({
+																	kind: 'message',
+																	messageId: m.id,
+																	username: thread.friend.username
+																})}
+														>
+															<Flag class="size-3.5" />
+														</button>
+													{/if}
+												</div>
 												{#if m.mine && i === list.length - 1}
 													<span class="self-end text-xs text-muted-foreground">
 														{m.ts <= thread.seenUpTo ? 'Seen' : 'Sent'}
@@ -246,3 +276,5 @@
 		</svelte:boundary>
 	</section>
 </div>
+
+<ReportDialog bind:this={report} />
