@@ -163,7 +163,7 @@
 					<div
 						class={[
 							'flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors',
-							p.unread ? 'border-primary/40 bg-primary/5' : 'bg-card'
+							p.unread ? 'border-primary/40 bg-primary/5 dark:bg-primary/10' : 'bg-card'
 						]}
 					>
 						{@render person(p)}
