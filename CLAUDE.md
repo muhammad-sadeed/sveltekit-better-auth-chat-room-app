@@ -63,6 +63,17 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-19 — settings: profile picture + username change (Claude, via 4 agents)
+
+- `/settings` (avatar + name in home nav links to it): upload/remove profile picture, change username, name/email read-only.
+- Avatars: browser crops to a centered square, 256×256 WebP (JPEG fallback; >25 MB refused before decode). Server: `z.file().max(200 KB)`, magic-byte sniff (png/jpeg/webp only, never SVG), stored in Mongo `avatars` `{_id: userId, data, type}`, served by `/api/avatar/<id>?v=<ms>` (immutable cache, nosniff, CSP `default-src 'none'`, CORP same-origin). `user.image` set via better-auth's internal adapter.
+- `safeImage(v, ownerId)`: only the owner's own `/api/avatar/<ownerId>` or a `*.googleusercontent.com` https URL (Google sign-in) reaches an `<img>` — no showing someone else's avatar, no tracking pixels. better-auth's `/update-user` refuses `image` (auth `hooks.before`).
+- Username change (`changeUsername`): 3 per rolling 30 days (`renames` dates on the profile), old name held 30 days in `usernameHolds` (TTL) so only the previous owner can reclaim it; hold re-checked after the write (race). `setUsername` also refuses held names.
+- Avatars shown in home nav, friends list, DM header (`Avatar` component, falls back to the initial).
+- Fixed: `social.remote.ts` exported a zod schema — SvelteKit throws at runtime on non-remote exports from `.remote.ts` (typecheck doesn't catch it). Schema moved to `social-pure.ts`. Route-set CSP no longer overwritten by the hook.
+- Verified E2E (2–3 users, cleaned up): upload → WebP ~30 KB, headers, nav avatar without reload; txt/svg/gif/oversize rejected (also bypassing the client); remove; rename/held/reclaim/taken/limit; friend sees new name + avatar; update-user image → 400; light/dark. +3 unit tests (40).
+- Known: server doesn't decode uploads, so a file with valid magic bytes but junk after them is stored (harmless: served as image with nosniff; UI falls back to the initial).
+
 ### 2026-12-19 — toasts: svelte-sonner → Ding (Claude)
 
 - Replaced `svelte-sonner` (+ generated `components/ui/sonner`) with `@yusufceng1z/ding-svelte` 0.0.10 (MIT, zero deps, no install scripts; spring-animated toast that morphs in place). `<Toaster position="bottom-right" />` in `+layout.svelte`; theme follows the app's light/dark toggle via `toast.configure({ theme: mode.current })`.

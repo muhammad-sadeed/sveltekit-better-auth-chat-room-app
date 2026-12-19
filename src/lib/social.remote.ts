@@ -3,8 +3,8 @@ import { error, invalid } from '@sveltejs/kit';
 import { z } from 'zod';
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import {
-	USERNAME,
 	DM_KEEP,
+	heldByOther,
 	RESERVED,
 	NEWEST,
 	indexes,
@@ -15,12 +15,12 @@ import {
 	namesOf,
 	trimConversation
 } from '#lib/server/social.ts';
+import { username } from '#lib/server/social-pure.ts';
 
 const MAX_DM = 4000;
 /** Caps what one user can accumulate, so request spam can't bloat their friends list. */
 const MAX_PENDING_IN = 50;
 const MAX_FRIENDS = 500;
-const username = z.string().trim().toLowerCase().regex(USERNAME, '3–20 letters, numbers or _');
 
 function requireUser() {
 	const { locals } = getRequestEvent();
@@ -59,7 +59,8 @@ export const myUsername = query(async () => {
 export const setUsername = form(z.object({ username }), async ({ username }, issue) => {
 	const user = requireUser();
 	if (await overLimit(`username:${user.id}`, 10, 3600)) invalid(issue.username(TOO_MANY));
-	if (RESERVED.has(username)) invalid(issue.username('That username is taken'));
+	if (RESERVED.has(username) || (await heldByOther(username, user.id)))
+		invalid(issue.username('That username is taken'));
 	await indexes;
 	try {
 		await profiles.insertOne({ _id: user.id, username });
@@ -83,12 +84,13 @@ export const friends = query(async () => {
 	const handle = new Map(handles.map((p) => [p._id, p.username]));
 	const list = { friends: [], incoming: [], outgoing: [] } as Record<
 		'friends' | 'incoming' | 'outgoing',
-		{ username: string; name: string }[]
+		{ username: string; name: string; image: string | null }[]
 	>;
 	docs.forEach((f, i) => {
 		const u = handle.get(others[i]);
 		if (!u) return; // other side deleted their account
-		const entry = { username: u, name: names.get(others[i]) ?? u };
+		const who = names.get(others[i]);
+		const entry = { username: u, name: who?.name ?? u, image: who?.image ?? null };
 		if (f.status === 'accepted') list.friends.push(entry);
 		else list[f.from === user.id ? 'outgoing' : 'incoming'].push(entry);
 	});
@@ -183,7 +185,11 @@ export const dmThread = query(username, async (name) => {
 			.toArray()
 	]);
 	return {
-		friend: { username: name, name: names.get(other) ?? name },
+		friend: {
+			username: name,
+			name: names.get(other)?.name ?? name,
+			image: names.get(other)?.image ?? null
+		},
 		messages: docs.reverse().map((m) => ({
 			id: m._id!.toString(),
 			mine: m.from === user.id,

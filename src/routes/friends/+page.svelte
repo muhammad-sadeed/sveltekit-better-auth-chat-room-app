@@ -6,6 +6,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import Avatar from '#lib/components/avatar.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import {
 		myUsername,
@@ -30,12 +31,8 @@
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
-{#snippet person(p: { username: string; name: string })}
-	<span
-		class="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
-	>
-		{p.name[0]?.toUpperCase() ?? '?'}
-	</span>
+{#snippet person(p: { username: string; name: string; image: string | null })}
+	<Avatar name={p.name} image={p.image} />
 	<span class="flex min-w-0 flex-1 flex-col">
 		<span class="truncate text-sm font-medium">{p.name}</span>
 		<span class="truncate text-xs text-muted-foreground">@{p.username}</span>

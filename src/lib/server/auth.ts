@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth/minimal';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { bearer } from 'better-auth/plugins';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
 import { db } from './mongo.ts';
@@ -24,6 +25,19 @@ export const auth = betterAuth({
 	},
 	emailAndPassword: { enabled: true },
 	plugins: [bearer(), sveltekitCookies(getRequestEvent)],
+	// Profile pictures go only through uploadAvatar/removeAvatar (our stored bytes). Letting /update-user
+	// set any URL would let a user show someone else's avatar or a tracking pixel to their friends.
+	hooks: {
+		before: createAuthMiddleware(async (ctx) => {
+			if (
+				ctx.path === '/update-user' &&
+				ctx.body &&
+				typeof ctx.body === 'object' &&
+				'image' in ctx.body
+			)
+				throw new APIError('BAD_REQUEST', { message: 'Change your picture in Settings' });
+		})
+	},
 	trustedOrigins: dev ? [BETTER_AUTH_URL, 'http://localhost:5173'] : [BETTER_AUTH_URL],
 	// Memory storage is per serverless instance; the DB is shared.
 	rateLimit: { storage: 'database' },

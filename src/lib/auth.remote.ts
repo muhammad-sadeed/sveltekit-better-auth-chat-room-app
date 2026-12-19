@@ -5,6 +5,7 @@ import { APIError } from 'better-auth/api';
 import { auth } from '#lib/server/auth.ts';
 import { rooms } from '#lib/server/rooms.ts';
 import { deleteSocial } from '#lib/server/social.ts';
+import { safeImage } from '#lib/server/social-pure.ts';
 import { TOO_MANY, overLimit } from '#lib/server/ratelimit.ts';
 
 /** User-safe message: better-auth's own errors pass through, anything else is logged and hidden. */
@@ -62,7 +63,7 @@ export const signOut = form('unchecked', async () => {
 export const getUser = query(async () => {
 	const { locals } = getRequestEvent();
 	if (!locals.user) redirect(307, '/login');
-	return locals.user;
+	return { ...locals.user, image: safeImage(locals.user.image, locals.user.id) };
 });
 
 export const signInWithGoogle = form('unchecked', async () => {

@@ -11,6 +11,7 @@
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
+	import Avatar from '#lib/components/avatar.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { dmThread, sendDm } from '#lib/social.remote.ts';
 
@@ -132,6 +133,7 @@
 				>
 					<ArrowLeft />
 				</Button>
+				<Avatar name={thread.friend.name} image={thread.friend.image} />
 				<div class="flex min-w-0 flex-col">
 					<span class="truncate text-base font-medium">{thread.friend.name}</span>
 					<span class="truncate text-sm text-muted-foreground">@{thread.friend.username}</span>
