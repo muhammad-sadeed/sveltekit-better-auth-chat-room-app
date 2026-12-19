@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { ArrowLeft, Check, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
+	import { onMount } from 'svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -16,6 +17,22 @@
 		respondFriend,
 		removeFriend
 	} from '#lib/social.remote.ts';
+
+	// New messages and requests show up without a reload (no push channel; poll while visible).
+	onMount(() => {
+		const poll = () => {
+			if (document.visibilityState === 'visible')
+				friends()
+					.refresh()
+					.catch(() => {});
+		};
+		const timer = setInterval(poll, 10_000);
+		document.addEventListener('visibilitychange', poll);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', poll);
+		};
+	});
 
 	/** Runs a command, showing its error as a toast instead of the error page. */
 	async function run(p: Promise<unknown>) {
@@ -143,9 +160,23 @@
 			<section class="flex flex-col gap-2">
 				<h2 class="text-sm font-medium text-muted-foreground">Friends</h2>
 				{#each list.friends as p (p.username)}
-					<div class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
+					<div
+						class={[
+							'flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors',
+							p.unread ? 'border-primary/40 bg-primary/5 dark:bg-primary/10' : 'bg-card'
+						]}
+					>
 						{@render person(p)}
-						<Button size="sm" variant="outline" href="/dm/{p.username}">
+						{#if p.unread}
+							<span
+								class="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground tabular-nums"
+								title="{p.unread} unread"
+							>
+								{p.unread}
+								<span class="sr-only">unread messages</span>
+							</span>
+						{/if}
+						<Button size="sm" variant={p.unread ? 'default' : 'outline'} href="/dm/{p.username}">
 							<MessageSquare />
 							Message
 						</Button>

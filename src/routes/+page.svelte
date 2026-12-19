@@ -114,7 +114,16 @@
 						class="relative size-9 rounded-lg"
 					>
 						<Users class="size-5" />
-						{#if (await friends()).incoming.length > 0}
+						{@const list = await friends()}
+						{@const unread = list.friends.reduce((n, f) => n + f.unread, 0)}
+						{#if unread > 0}
+							<span
+								class="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none font-medium text-primary-foreground tabular-nums"
+							>
+								{unread > 99 ? '99+' : unread}
+							</span>
+							<span class="sr-only">{unread} unread messages</span>
+						{:else if list.incoming.length > 0}
 							<span class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary"></span>
 							<span class="sr-only">New friend requests</span>
 						{/if}

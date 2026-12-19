@@ -63,6 +63,12 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-19 — unread DMs (Claude)
+
+- `friendships.read.<userId>` = newest message from the other side that user has seen; set by `dmThread` (conditional update, so the 3s poll writes only when something new arrived).
+- `friends()` entries get `unread` (friend's messages newer than the marker; capped at 20 by DM retention); friends sorted unread-first.
+- `/friends`: unread friend card tinted (`border-primary/40 bg-primary/5`) with a count badge, Message button turns primary; page polls every 10s while visible. Home nav Friends button shows the total unread count (request dot when none). Home count updates on load only.
+
 ### 2026-12-19 — settings: profile picture + username change (Claude, via 4 agents)
 
 - `/settings` (avatar + name in home nav links to it): upload/remove profile picture, change username, name/email read-only.
