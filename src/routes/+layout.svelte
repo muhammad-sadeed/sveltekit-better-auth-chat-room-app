@@ -8,6 +8,7 @@
 	import { onNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { isAndroidApp } from '#lib/android.ts';
+	import { heartbeat } from '#lib/social.remote.ts';
 
 	let { children }: LayoutProps = $props();
 
@@ -16,6 +17,22 @@
 
 	// Records the Android app flag from `?source=twa` on first load.
 	onMount(isAndroidApp);
+
+	// Presence for friends' online dots: ping while this tab is visible (no-op when signed out).
+	onMount(() => {
+		const ping = () => {
+			// /login: nobody to mark online.
+			if (document.visibilityState === 'visible' && location.pathname !== '/login')
+				heartbeat().catch(() => {});
+		};
+		ping();
+		const timer = setInterval(ping, 60_000);
+		document.addEventListener('visibilitychange', ping);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', ping);
+		};
+	});
 
 	// Crossfade between pages with the native View Transitions API (no-op where unsupported).
 	onNavigate((navigation) => {

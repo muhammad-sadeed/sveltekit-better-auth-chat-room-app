@@ -7,6 +7,7 @@ import {
 	heldByOther,
 	RESERVED,
 	NEWEST,
+	ONLINE_MS,
 	indexes,
 	pairKey,
 	profiles,
@@ -82,6 +83,7 @@ export const friends = query(async () => {
 		profiles.find({ _id: { $in: others } }).toArray()
 	]);
 	const handle = new Map(handles.map((p) => [p._id, p.username]));
+	const seen = new Map(handles.map((p) => [p._id, p.lastSeen?.getTime() ?? 0]));
 	// At most DM_KEEP messages per conversation, so fetching their timestamps is cheap.
 	const accepted = docs.filter((f) => f.status === 'accepted');
 	const incomingDms = await dms
@@ -97,7 +99,7 @@ export const friends = query(async () => {
 	}
 	const list = { friends: [], incoming: [], outgoing: [] } as Record<
 		'friends' | 'incoming' | 'outgoing',
-		{ username: string; name: string; image: string | null; unread: number }[]
+		{ username: string; name: string; image: string | null; unread: number; online: boolean }[]
 	>;
 	docs.forEach((f, i) => {
 		const u = handle.get(others[i]);
@@ -107,7 +109,9 @@ export const friends = query(async () => {
 			username: u,
 			name: who?.name ?? u,
 			image: who?.image ?? null,
-			unread: unread.get(f._id) ?? 0
+			unread: unread.get(f._id) ?? 0,
+			// Only friends see each other's presence; requests don't reveal it.
+			online: f.status === 'accepted' && Date.now() - (seen.get(others[i]) ?? 0) < ONLINE_MS
 		};
 		if (f.status === 'accepted') list.friends.push(entry);
 		else list[f.from === user.id ? 'outgoing' : 'incoming'].push(entry);
@@ -196,10 +200,13 @@ export const dmThread = query(username, async (name) => {
 	const user = requireUser();
 	const other = await friendId(user.id, name);
 	const conv = pairKey(user.id, other);
-	const [names, docs] = await Promise.all([
+	const [names, docs, pair, theirProfile] = await Promise.all([
 		namesOf([other]),
-		dms.find({ conv }).sort(NEWEST).limit(DM_KEEP).toArray()
+		dms.find({ conv }).sort(NEWEST).limit(DM_KEEP).toArray(),
+		friendships.findOne({ _id: conv }, { projection: { read: 1 } }),
+		profiles.findOne({ _id: other }, { projection: { lastSeen: 1 } })
 	]);
+	const lastSeen = theirProfile?.lastSeen?.getTime() ?? null;
 	// Viewing the thread marks it read. Conditional, so the 3s poll only writes when something new arrived.
 	const newest = docs.find((m) => m.from === other)?.ts;
 	if (newest)
@@ -214,8 +221,12 @@ export const dmThread = query(username, async (name) => {
 		friend: {
 			username: name,
 			name: names.get(other)?.name ?? name,
-			image: names.get(other)?.image ?? null
+			image: names.get(other)?.image ?? null,
+			online: !!lastSeen && Date.now() - lastSeen < ONLINE_MS,
+			lastSeen
 		},
+		/** My messages at or before this time have been seen by the friend (read receipts). */
+		seenUpTo: pair?.read?.[other]?.getTime() ?? 0,
 		messages: docs.reverse().map((m) => ({
 			id: m._id!.toString(),
 			mine: m.from === user.id,
@@ -242,3 +253,21 @@ export const sendDm = command(
 		dmThread(name).refresh();
 	}
 );
+
+/** Presence ping from visible tabs (root layout, every 60s). Writes at most every 30s per user. */
+export const heartbeat = command(async () => {
+	const { locals } = getRequestEvent();
+	if (!locals.user) return; // signed out: nothing to record, and no error noise from the layout
+	await rateLimit(`hb:${locals.user.id}`, 10, 60);
+	const now = new Date();
+	await profiles.updateOne(
+		{
+			_id: locals.user.id,
+			$or: [
+				{ lastSeen: { $exists: false } },
+				{ lastSeen: { $lt: new Date(now.getTime() - 30_000) } }
+			]
+		},
+		{ $set: { lastSeen: now } }
+	);
+});

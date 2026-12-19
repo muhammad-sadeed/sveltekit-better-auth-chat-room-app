@@ -65,6 +65,16 @@
 
 	const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
+	/** "Online", "Active 5m ago", … from the friend's last heartbeat. */
+	function presence(f: { online: boolean; lastSeen: number | null }) {
+		if (f.online) return 'Online';
+		if (!f.lastSeen) return 'Offline';
+		const min = Math.floor((Date.now() - f.lastSeen) / 60_000);
+		if (min < 60) return `Active ${Math.max(min, 1)}m ago`;
+		if (min < 24 * 60) return `Active ${Math.floor(min / 60)}h ago`;
+		return `Active ${Math.floor(min / (24 * 60))}d ago`;
+	}
+
 	const enter = $derived({
 		y: 6,
 		duration: prefersReducedMotion.current ? 0 : 180,
@@ -133,10 +143,16 @@
 				>
 					<ArrowLeft />
 				</Button>
-				<Avatar name={thread.friend.name} image={thread.friend.image} />
+				<Avatar
+					name={thread.friend.name}
+					image={thread.friend.image}
+					online={thread.friend.online}
+				/>
 				<div class="flex min-w-0 flex-col">
 					<span class="truncate text-base font-medium">{thread.friend.name}</span>
-					<span class="truncate text-sm text-muted-foreground">@{thread.friend.username}</span>
+					<span class="truncate text-sm text-muted-foreground">
+						@{thread.friend.username} · {presence(thread.friend)}
+					</span>
 				</div>
 			</header>
 
@@ -171,6 +187,11 @@
 														{m.text}
 													</Bubble.Content>
 												</Bubble.Root>
+												{#if m.mine && i === list.length - 1}
+													<span class="self-end text-xs text-muted-foreground">
+														{m.ts <= thread.seenUpTo ? 'Seen' : 'Sent'}
+													</span>
+												{/if}
 											</Message.Content>
 										</Message.Root>
 									</MessageScroller.Item>
