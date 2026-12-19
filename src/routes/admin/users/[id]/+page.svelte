@@ -11,7 +11,8 @@
 		adminDeleteUser,
 		adminRevokeSessions,
 		adminResetUsername,
-		adminRemoveAvatar
+		adminRemoveAvatar,
+		adminRevokeSession
 	} from '#lib/admin.remote.ts';
 
 	let { params } = $props();
@@ -89,6 +90,7 @@
 						<th class="px-4 py-2 font-medium">IP</th>
 						<th class="px-4 py-2 font-medium">Created</th>
 						<th class="px-4 py-2 font-medium">Expires</th>
+						<th class="px-4 py-2"></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -102,10 +104,26 @@
 							<td class="px-4 py-2 whitespace-nowrap text-muted-foreground">
 								{dateFmt.format(s.expiresAt)}
 							</td>
+							<td class="px-4 py-2 text-right">
+								<Button
+									variant="outline"
+									size="sm"
+									loading={busy === `s${s.id}`}
+									onclick={() =>
+										act(
+											`s${s.id}`,
+											'Revoke this session?',
+											() => adminRevokeSession(s.id),
+											'Session revoked'
+										)}
+								>
+									Revoke
+								</Button>
+							</td>
 						</tr>
 					{:else}
 						<tr>
-							<td colspan="4" class="px-4 py-6 text-center text-muted-foreground">No sessions.</td>
+							<td colspan="5" class="px-4 py-6 text-center text-muted-foreground">No sessions.</td>
 						</tr>
 					{/each}
 				</tbody>

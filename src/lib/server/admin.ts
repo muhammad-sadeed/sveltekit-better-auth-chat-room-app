@@ -37,3 +37,7 @@ export async function logAdmin(
 		...(detail && { detail })
 	});
 }
+
+adminlog
+	.createIndex({ at: -1 })
+	.catch((err) => console.error('Failed to create adminlog index:', err));

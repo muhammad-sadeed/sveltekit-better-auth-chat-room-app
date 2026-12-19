@@ -2,6 +2,8 @@ import { svelteKitHandler } from 'better-auth/svelte-kit';
 import { error, redirect, type RequestEvent } from '@sveltejs/kit';
 import { auth } from '#lib/server/auth.ts';
 import { profiles } from '#lib/server/social.ts';
+import { isAdmin } from '#lib/server/admin.ts';
+import { getSiteConfig } from '#lib/server/site.ts';
 import { DB_DOWN, isDbDown } from '#lib/server/mongo.ts';
 
 export async function handle({ event, resolve }) {
@@ -23,6 +25,8 @@ export async function handle({ event, resolve }) {
 			sameSite: 'lax',
 			maxAge: 400 * 24 * 3600
 		});
+	const blocked = await maintenance(event);
+	if (blocked) return blocked;
 	await gate(event);
 	const response = await svelteKitHandler({ event, resolve, auth, building: false });
 	// Clickjacking (sign-out/delete-account forms), MIME sniffing, referrer leaks of room codes.
@@ -73,4 +77,36 @@ async function gate(event: RequestEvent) {
 	if (on('/welcome')) {
 		if (hasName) redirect(303, '/');
 	} else if (!hasName) redirect(303, '/welcome');
+}
+
+const esc = (s: string) =>
+	s.replace(
+		/[&<>"']/g,
+		(c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
+	);
+
+/**
+ * Maintenance mode (set in /admin): non-admins get a 503. Pages: everything except /login and
+ * /verify (admins sign in there). Remote functions: only for signed-in non-admins, except signOut
+ * (signed-out sign-in forms keep working). /api (auth callbacks) is untouched.
+ */
+async function maintenance(event: RequestEvent): Promise<Response | undefined> {
+	const { pathname } = event.url;
+	const user = event.locals.user;
+	if (user && isAdmin(user.id)) return;
+	if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')) return;
+	const cfg = (await getSiteConfig()).maintenance;
+	if (!cfg.on) return;
+	const message = cfg.message || 'Down for maintenance. Please try again soon.';
+	if (event.isRemoteRequest) {
+		if (!user || pathname.split('/').includes('signOut')) return;
+		error(503, message);
+	}
+	if (event.route.id === null) return;
+	if (pathname === '/login' || pathname === '/verify') return;
+	if (event.isDataRequest) error(503, message);
+	return new Response(
+		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance · P2P Chat</title><style>:root{color-scheme:light dark}body{font:16px system-ui;display:flex;min-height:100dvh;align-items:center;justify-content:center;text-align:center;margin:0;padding:1rem}</style><main><h1>Maintenance</h1><p>${esc(message)}</p></main>`,
+		{ status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '300' } }
+	);
 }

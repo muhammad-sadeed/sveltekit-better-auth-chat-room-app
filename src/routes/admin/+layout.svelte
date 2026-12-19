@@ -9,7 +9,12 @@
 	const tabs = [
 		{ href: '/admin', label: 'Overview' },
 		{ href: '/admin/users', label: 'Users' },
-		{ href: '/admin/reports', label: 'Reports' }
+		{ href: '/admin/sessions', label: 'Sessions' },
+		{ href: '/admin/rooms', label: 'Rooms' },
+		{ href: '/admin/reports', label: 'Reports' },
+		{ href: '/admin/log', label: 'Log' },
+		{ href: '/admin/database', label: 'Database' },
+		{ href: '/admin/site', label: 'Site' }
 	] as const;
 
 	const active = (href: string) =>
@@ -26,13 +31,13 @@
 			</Button>
 			<h1 class="text-2xl font-semibold tracking-tight">Admin</h1>
 		</div>
-		<nav aria-label="Admin sections" class="flex gap-1 border-b">
+		<nav aria-label="Admin sections" class="flex gap-1 overflow-x-auto border-b">
 			{#each tabs as t (t.href)}
 				<a
 					href={resolve(t.href)}
 					aria-current={active(t.href) ? 'page' : undefined}
 					class={[
-						'-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+						'-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
 						active(t.href)
 							? 'border-primary text-foreground'
 							: 'border-transparent text-muted-foreground hover:text-foreground'
