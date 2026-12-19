@@ -10,6 +10,7 @@
 	import Avatar from '#lib/components/avatar.svelte';
 	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
+	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import {
 		myUsername,
 		setUsername,
@@ -67,6 +68,7 @@
 			<ArrowLeft />
 		</Button>
 		<h1 class="text-2xl font-semibold tracking-tight">Friends</h1>
+		<div class="ml-auto"><AlwaysOnTopToggle variant="ghost" size="icon-sm" /></div>
 	</div>
 
 	<svelte:boundary>

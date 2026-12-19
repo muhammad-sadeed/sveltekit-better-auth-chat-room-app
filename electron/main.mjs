@@ -161,30 +161,54 @@ const handle = (channel, fn) =>
 		return fn(event, ...args);
 	});
 
+/**
+ * Keeps a window above everything, games included. The default 'floating' level loses to
+ * borderless/fullscreen apps on Windows (clicking the game, then the chat, dropped the chat behind
+ * it), so use the top level and re-assert it whenever focus moves.
+ * @param {BrowserWindow} w @param {boolean} on
+ */
+function pinOnTop(w, on) {
+	w.setAlwaysOnTop(on, 'screen-saver');
+	if (on) w.moveTop();
+}
+/** @param {BrowserWindow} w */
+function keepPinned(w) {
+	const reassert = () => {
+		if (!w.isDestroyed() && w.isAlwaysOnTop()) pinOnTop(w, true);
+	};
+	w.on('blur', reassert);
+	w.on('focus', reassert);
+	w.on('show', reassert);
+}
+
 handle('window:get-always-on-top', () => win?.isAlwaysOnTop() ?? false);
 handle('window:set-always-on-top', (_event, value) => {
-	win?.setAlwaysOnTop(Boolean(value));
+	if (win) pinOnTop(win, Boolean(value));
 	return win?.isAlwaysOnTop() ?? false;
 });
 
-// Pop-out chat: a frameless, see-through, always-on-top window showing only the chat.
-// The main window hides and leaves the room meanwhile, so we don't show up twice to peers.
+// Pop-out chat: a frameless, see-through, always-on-top window showing only the chat (a room or a DM).
+// The main window hides meanwhile (for rooms it leaves the room, so we don't show up twice to peers).
 const ROOM_CODE = /^[A-Z2-9]{6,10}$/;
+const USERNAME = /^[a-z0-9_]{3,20}$/;
 /** @type {BrowserWindow | null} */
 let overlay = null;
 let overlayCode = '';
+/** Where the main window goes when the pop-out closes. */
+let overlayReturn = '/';
 // Messages handed between the two windows; kept in memory only, never written to disk.
 /** @type {{ code: string; messages: unknown } | null} */
 let handoff = null;
 
-handle('overlay:open', (_event, code, messages) => {
-	if (typeof code !== 'string' || !ROOM_CODE.test(code) || !win) return false;
-	handoff = { code, messages };
+/** @param {string} page page shown in the pop-out @param {string} back page for the main window afterwards */
+function openOverlay(page, back) {
+	if (!win) return false;
 	if (overlay) {
+		overlay.show();
 		overlay.focus();
 		return true;
 	}
-	overlayCode = code;
+	overlayReturn = back;
 	overlay = new BrowserWindow({
 		width: 380,
 		height: 560,
@@ -202,21 +226,37 @@ handle('overlay:open', (_event, code, messages) => {
 			sandbox: true
 		}
 	});
-	overlay.loadURL(`${APP_ORIGIN}/room/${code}?overlay=1`);
+	pinOnTop(overlay, true);
+	keepPinned(overlay);
+	overlay.loadURL(`${APP_ORIGIN}${page}?overlay=1`);
 	overlay.on('closed', () => {
 		overlay = null;
 		if (win && !win.isDestroyed()) {
-			win.loadURL(`${APP_ORIGIN}/room/${overlayCode}`);
+			win.loadURL(`${APP_ORIGIN}${overlayReturn}`);
 			win.show();
 		}
 	});
 	win.hide();
 	win.loadURL(`${APP_ORIGIN}/`);
 	return true;
+}
+
+handle('overlay:open', (_event, code, messages) => {
+	if (typeof code !== 'string' || !ROOM_CODE.test(code)) return false;
+	if (overlay) return openOverlay('', ''); // already open: just bring it forward
+	handoff = { code, messages };
+	overlayCode = code;
+	return openOverlay(`/room/${code}`, `/room/${code}`);
+});
+// DMs live on the server, so nothing is handed over: both windows just load the thread.
+handle('overlay:open-dm', (_event, username) => {
+	if (typeof username !== 'string' || !USERNAME.test(username)) return false;
+	if (!overlay) overlayCode = '';
+	return openOverlay(`/dm/${username}`, `/dm/${username}`);
 });
 handle('overlay:close', (_event, messages) => {
 	if (!overlay) return;
-	handoff = { code: overlayCode, messages };
+	if (overlayCode) handoff = { code: overlayCode, messages };
 	overlay.close();
 });
 handle('overlay:take-handoff', (_event, code) => {
@@ -320,6 +360,7 @@ if (!app.requestSingleInstanceLock()) {
 		);
 		session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => allowed(perm, origin));
 		createWindow(isDev ? DEV_URL : PROD_URL);
+		if (win) keepPinned(win);
 	});
 }
 
