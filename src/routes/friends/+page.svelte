@@ -1,0 +1,195 @@
+<script lang="ts">
+	import { ArrowLeft, Check, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
+	import {
+		myUsername,
+		setUsername,
+		friends,
+		addFriend,
+		respondFriend,
+		removeFriend
+	} from '#lib/social.remote.ts';
+
+	/** Runs a command, showing its error as a toast instead of the error page. */
+	async function run(p: Promise<unknown>) {
+		try {
+			await p;
+		} catch (e) {
+			toast.error((e as { body?: { message?: string } })?.body?.message ?? 'Something went wrong');
+		}
+	}
+</script>
+
+<svelte:head><title>Friends · P2P Chat</title></svelte:head>
+
+<ChatBackdrop class="absolute inset-0 -z-10" />
+
+{#snippet person(p: { username: string; name: string })}
+	<span
+		class="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
+	>
+		{p.name[0]?.toUpperCase() ?? '?'}
+	</span>
+	<span class="flex min-w-0 flex-1 flex-col">
+		<span class="truncate text-sm font-medium">{p.name}</span>
+		<span class="truncate text-xs text-muted-foreground">@{p.username}</span>
+	</span>
+{/snippet}
+
+<main
+	class="mx-auto flex w-full max-w-xl animate-in flex-col gap-6 px-6 py-10 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
+>
+	<div class="flex items-center gap-3">
+		<Button variant="ghost" size="icon-sm" href="/" aria-label="Back" title="Back">
+			<ArrowLeft />
+		</Button>
+		<h1 class="text-2xl font-semibold tracking-tight">Friends</h1>
+	</div>
+
+	<svelte:boundary>
+		{#snippet pending()}
+			<Skeleton class="h-40 w-full rounded-xl" />
+		{/snippet}
+
+		{@const me = await myUsername()}
+
+		{#if !me}
+			<Card.Root>
+				<form {...setUsername} class="flex flex-col gap-6">
+					<Card.Header>
+						<Card.Title>Pick a username</Card.Title>
+						<Card.Description>Friends add you by it. 3–20 letters, numbers or _.</Card.Description>
+					</Card.Header>
+					<Card.Content class="grid gap-2">
+						<Label for="username">Username</Label>
+						<Input
+							{...setUsername.fields.username.as('text')}
+							id="username"
+							autocomplete="off"
+							maxlength={20}
+							required
+						/>
+						{#each setUsername.fields.username.issues() ?? [] as issue (issue.message)}
+							<p class="text-sm text-destructive">{issue.message}</p>
+						{/each}
+					</Card.Content>
+					<Card.Footer>
+						<Button type="submit" class="w-full" loading={setUsername.pending > 0}>Save</Button>
+					</Card.Footer>
+				</form>
+			</Card.Root>
+		{:else}
+			{@const list = await friends()}
+			<p class="-mt-4 text-sm text-muted-foreground">
+				You're <span class="font-medium text-foreground">@{me}</span>
+			</p>
+
+			<Card.Root>
+				<form {...addFriend} class="flex flex-col gap-3 px-6">
+					<Label for="add">Add a friend</Label>
+					<div class="flex gap-2">
+						<Input
+							{...addFriend.fields.username.as('text')}
+							id="add"
+							placeholder="username"
+							autocomplete="off"
+							maxlength={20}
+							required
+						/>
+						<Button type="submit" loading={addFriend.pending > 0}>
+							<UserPlus />
+							Add
+						</Button>
+					</div>
+					{#each addFriend.fields.username.issues() ?? [] as issue (issue.message)}
+						<p class="text-sm text-destructive">{issue.message}</p>
+					{/each}
+					{#if addFriend.result?.ok}
+						<p class="text-sm text-muted-foreground">{addFriend.result.ok}</p>
+					{/if}
+				</form>
+			</Card.Root>
+
+			{#if list.incoming.length}
+				<section class="flex flex-col gap-2">
+					<h2 class="text-sm font-medium text-muted-foreground">Requests</h2>
+					{#each list.incoming as p (p.username)}
+						<div class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
+							{@render person(p)}
+							<Button
+								size="sm"
+								onclick={() => run(respondFriend({ username: p.username, accept: true }))}
+							>
+								<Check />
+								Accept
+							</Button>
+							<Button
+								size="icon-sm"
+								variant="ghost"
+								aria-label="Decline"
+								title="Decline"
+								onclick={() => run(respondFriend({ username: p.username, accept: false }))}
+							>
+								<X />
+							</Button>
+						</div>
+					{/each}
+				</section>
+			{/if}
+
+			<section class="flex flex-col gap-2">
+				<h2 class="text-sm font-medium text-muted-foreground">Friends</h2>
+				{#each list.friends as p (p.username)}
+					<div class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
+						{@render person(p)}
+						<Button size="sm" variant="outline" href="/dm/{p.username}">
+							<MessageSquare />
+							Message
+						</Button>
+						<Button
+							size="icon-sm"
+							variant="ghost"
+							class="text-muted-foreground"
+							aria-label="Remove friend"
+							title="Remove friend (deletes your messages)"
+							onclick={() =>
+								confirm(`Remove @${p.username}? Your messages with them are deleted too.`) &&
+								run(removeFriend(p.username))}
+						>
+							<UserMinus />
+						</Button>
+					</div>
+				{:else}
+					<p class="text-sm text-muted-foreground">
+						No friends yet. Add someone by their username.
+					</p>
+				{/each}
+			</section>
+
+			{#if list.outgoing.length}
+				<section class="flex flex-col gap-2">
+					<h2 class="text-sm font-medium text-muted-foreground">Sent</h2>
+					{#each list.outgoing as p (p.username)}
+						<div class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
+							{@render person(p)}
+							<Button
+								size="sm"
+								variant="ghost"
+								class="text-muted-foreground"
+								onclick={() => run(respondFriend({ username: p.username, accept: false }))}
+							>
+								Cancel
+							</Button>
+						</div>
+					{/each}
+				</section>
+			{/if}
+		{/if}
+	</svelte:boundary>
+</main>

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { APIError } from 'better-auth/api';
 import { auth } from '#lib/server/auth.ts';
 import { rooms } from '#lib/server/rooms.ts';
+import { deleteSocial } from '#lib/server/social.ts';
 import { TOO_MANY, overLimit } from '#lib/server/ratelimit.ts';
 
 /** User-safe message: better-auth's own errors pass through, anything else is logged and hidden. */
@@ -83,6 +84,10 @@ export const deleteAccount = form('unchecked', async () => {
 			return { error: 'Sign in again, then delete your account' };
 		return { error: authError(caughtError, 'Could not delete account') };
 	}
-	await rooms.deleteMany({ ownerId: locals.user.id });
+	// The account is already gone: a cleanup failure must not 500 the redirect.
+	await Promise.all([
+		rooms.deleteMany({ ownerId: locals.user.id }),
+		deleteSocial(locals.user.id)
+	]).catch((e) => console.error('Account cleanup failed:', locals.user?.id, e));
 	redirect(303, '/login');
 });

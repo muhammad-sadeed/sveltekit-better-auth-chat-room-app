@@ -7,7 +7,8 @@
 	import { createRoom, joinRoom } from '#lib/rooms.remote.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
-	import { LogOut, MessageCircle, Plus, LogIn } from '@lucide/svelte';
+	import { LogOut, MessageCircle, Plus, LogIn, Users } from '@lucide/svelte';
+	import { friends } from '#lib/social.remote.ts';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { fallingLeaves } from '#lib/actions/fallingLeaves.ts';
@@ -102,6 +103,20 @@
 				<div class="flex items-center gap-2">
 					<ToggleTheme />
 					<AlwaysOnTopToggle />
+					<Button
+						href="/friends"
+						aria-label="Friends"
+						title="Friends"
+						variant="ghost"
+						size="icon"
+						class="relative size-9 rounded-lg"
+					>
+						<Users class="size-5" />
+						{#if (await friends()).incoming.length > 0}
+							<span class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary"></span>
+							<span class="sr-only">New friend requests</span>
+						{/if}
+					</Button>
 					<form {...signOut}>
 						<Button
 							type="submit"
@@ -183,7 +198,8 @@
 			</div>
 
 			<p class="text-center text-xs text-muted-foreground">
-				Messages travel directly between browsers. The server only helps you find each other.
+				Room messages travel directly between browsers. Direct messages are kept on the server (last
+				20 per friend).
 			</p>
 		</main>
 	</div>

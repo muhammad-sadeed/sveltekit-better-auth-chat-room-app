@@ -1,0 +1,212 @@
+import { command, form, query, getRequestEvent } from '$app/server';
+import { error, invalid } from '@sveltejs/kit';
+import { z } from 'zod';
+import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
+import {
+	USERNAME,
+	DM_KEEP,
+	RESERVED,
+	NEWEST,
+	indexes,
+	pairKey,
+	profiles,
+	friendships,
+	dms,
+	namesOf,
+	trimConversation
+} from '#lib/server/social.ts';
+
+const MAX_DM = 4000;
+/** Caps what one user can accumulate, so request spam can't bloat their friends list. */
+const MAX_PENDING_IN = 50;
+const MAX_FRIENDS = 500;
+const username = z.string().trim().toLowerCase().regex(USERNAME, '3–20 letters, numbers or _');
+
+function requireUser() {
+	const { locals } = getRequestEvent();
+	if (!locals.user) error(401, 'Not signed in');
+	return locals.user;
+}
+
+function isDuplicate(e: unknown) {
+	return !!e && typeof e === 'object' && 'code' in e && e.code === 11000;
+}
+
+async function idOf(name: string) {
+	return (await profiles.findOne({ username: name }))?._id ?? null;
+}
+
+async function areFriends(a: string, b: string) {
+	return !!(await friendships.findOne({ _id: pairKey(a, b), status: 'accepted' }));
+}
+
+/** The other user, only if you're friends with them. */
+async function friendId(me: string, name: string) {
+	const id = await idOf(name);
+	if (!id || !(await areFriends(me, id))) error(404, 'Not friends');
+	return id;
+}
+
+export const myUsername = query(async () => {
+	const user = requireUser();
+	return (await profiles.findOne({ _id: user.id }))?.username ?? null;
+});
+
+// Errors go through invalid(): a returned result counts as success, which resets the form and
+// refreshes every query on the page (wiping what the user is retyping).
+
+/** Set once: a rename would free the old name for someone else to impersonate. */
+export const setUsername = form(z.object({ username }), async ({ username }, issue) => {
+	const user = requireUser();
+	if (await overLimit(`username:${user.id}`, 10, 3600)) invalid(issue.username(TOO_MANY));
+	if (RESERVED.has(username)) invalid(issue.username('That username is taken'));
+	await indexes;
+	try {
+		await profiles.insertOne({ _id: user.id, username });
+	} catch (e) {
+		if (!isDuplicate(e)) throw e;
+		// Same user double-submitting hits _id; anyone else's name hits the username index.
+		if ((await profiles.findOne({ _id: user.id }))?.username !== username)
+			invalid(issue.username('That username is taken'));
+	}
+	myUsername().refresh();
+});
+
+export const friends = query(async () => {
+	const user = requireUser();
+	const docs = await friendships.find({ users: user.id }).sort({ createdAt: -1 }).toArray();
+	const others = docs.map((f) => f.users.find((u) => u !== user.id) ?? '');
+	const [names, handles] = await Promise.all([
+		namesOf(others),
+		profiles.find({ _id: { $in: others } }).toArray()
+	]);
+	const handle = new Map(handles.map((p) => [p._id, p.username]));
+	const list = { friends: [], incoming: [], outgoing: [] } as Record<
+		'friends' | 'incoming' | 'outgoing',
+		{ username: string; name: string }[]
+	>;
+	docs.forEach((f, i) => {
+		const u = handle.get(others[i]);
+		if (!u) return; // other side deleted their account
+		const entry = { username: u, name: names.get(others[i]) ?? u };
+		if (f.status === 'accepted') list.friends.push(entry);
+		else list[f.from === user.id ? 'outgoing' : 'incoming'].push(entry);
+	});
+	return list;
+});
+
+export const addFriend = form(z.object({ username }), async ({ username }, issue) => {
+	const user = requireUser();
+	if (await overLimit(`friendreq:${user.id}`, 30, 3600)) invalid(issue.username(TOO_MANY));
+	const other = await idOf(username);
+	if (!other) invalid(issue.username('No one has that username'));
+	if (other === user.id) invalid(issue.username("That's you"));
+	const _id = pairKey(user.id, other);
+
+	// They already asked you: adding them back accepts.
+	const accept = () =>
+		friendships.updateOne(
+			{ _id, status: 'pending', from: other },
+			{ $set: { status: 'accepted' } }
+		);
+	if ((await accept()).modifiedCount) {
+		friends().refresh();
+		return { ok: 'You are now friends' };
+	}
+	const existing = await friendships.findOne({ _id });
+	if (existing?.status === 'accepted') invalid(issue.username('Already friends'));
+	if (existing) invalid(issue.username('Request already sent'));
+
+	const [theirPending, myFriends] = await Promise.all([
+		friendships.countDocuments({ users: other, status: 'pending', from: { $ne: other } }),
+		friendships.countDocuments({ users: user.id, status: 'accepted' })
+	]);
+	if (theirPending >= MAX_PENDING_IN)
+		invalid(issue.username("They can't take more requests right now"));
+	if (myFriends >= MAX_FRIENDS) invalid(issue.username('You have too many friends'));
+	try {
+		await friendships.insertOne({
+			_id,
+			users: [user.id, other],
+			from: user.id,
+			status: 'pending',
+			createdAt: new Date()
+		});
+	} catch (e) {
+		if (!isDuplicate(e)) throw e;
+		// They sent theirs at the same moment: accept it.
+		if (!(await accept()).modifiedCount) invalid(issue.username('Request already sent'));
+		friends().refresh();
+		return { ok: 'You are now friends' };
+	}
+	friends().refresh();
+	return { ok: 'Request sent' };
+});
+
+export const respondFriend = command(
+	z.object({ username, accept: z.boolean() }),
+	async ({ username, accept }) => {
+		const user = requireUser();
+		await rateLimit(`friendact:${user.id}`, 60, 600);
+		const other = await idOf(username);
+		if (!other) error(404, 'Not found');
+		// Only the receiver can accept; either side can decline/cancel a pending request.
+		const filter = { _id: pairKey(user.id, other), status: 'pending' as const };
+		const res = accept
+			? await friendships.updateOne({ ...filter, from: other }, { $set: { status: 'accepted' } })
+			: await friendships.deleteOne(filter);
+		friends().refresh();
+		if (!('modifiedCount' in res ? res.modifiedCount : res.deletedCount))
+			error(404, 'That request is gone');
+	}
+);
+
+export const removeFriend = command(username, async (name) => {
+	const user = requireUser();
+	await rateLimit(`friendact:${user.id}`, 60, 600);
+	const other = await idOf(name);
+	if (!other) error(404, 'Not found');
+	const conv = pairKey(user.id, other);
+	await Promise.all([friendships.deleteOne({ _id: conv }), dms.deleteMany({ conv })]);
+	friends().refresh();
+});
+
+export const dmThread = query(username, async (name) => {
+	const user = requireUser();
+	const other = await friendId(user.id, name);
+	const [names, docs] = await Promise.all([
+		namesOf([other]),
+		dms
+			.find({ conv: pairKey(user.id, other) })
+			.sort(NEWEST)
+			.limit(DM_KEEP)
+			.toArray()
+	]);
+	return {
+		friend: { username: name, name: names.get(other) ?? name },
+		messages: docs.reverse().map((m) => ({
+			id: m._id!.toString(),
+			mine: m.from === user.id,
+			text: m.text,
+			ts: m.ts.getTime()
+		}))
+	};
+});
+
+export const sendDm = command(
+	z.object({ username, text: z.string().trim().min(1).max(MAX_DM) }),
+	async ({ username: name, text }) => {
+		const user = requireUser();
+		await rateLimit(`dm:${user.id}`, 30, 60);
+		const other = await friendId(user.id, name);
+		const conv = pairKey(user.id, other);
+		const { insertedId } = await dms.insertOne({ conv, from: user.id, text, ts: new Date() });
+		// Unfriended between the check and the insert: don't leave a message behind.
+		if (!(await areFriends(user.id, other))) {
+			await dms.deleteOne({ _id: insertedId });
+			error(404, 'Not friends');
+		}
+		await trimConversation(conv);
+		dmThread(name).refresh();
+	}
+);
