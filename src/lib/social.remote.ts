@@ -82,18 +82,37 @@ export const friends = query(async () => {
 		profiles.find({ _id: { $in: others } }).toArray()
 	]);
 	const handle = new Map(handles.map((p) => [p._id, p.username]));
+	// At most DM_KEEP messages per conversation, so fetching their timestamps is cheap.
+	const accepted = docs.filter((f) => f.status === 'accepted');
+	const incomingDms = await dms
+		.find(
+			{ conv: { $in: accepted.map((f) => f._id) }, from: { $ne: user.id } },
+			{ projection: { conv: 1, ts: 1 } }
+		)
+		.toArray();
+	const unread = new Map<string, number>();
+	for (const f of accepted) {
+		const seen = f.read?.[user.id] ?? new Date(0);
+		unread.set(f._id, incomingDms.filter((m) => m.conv === f._id && m.ts > seen).length);
+	}
 	const list = { friends: [], incoming: [], outgoing: [] } as Record<
 		'friends' | 'incoming' | 'outgoing',
-		{ username: string; name: string; image: string | null }[]
+		{ username: string; name: string; image: string | null; unread: number }[]
 	>;
 	docs.forEach((f, i) => {
 		const u = handle.get(others[i]);
 		if (!u) return; // other side deleted their account
 		const who = names.get(others[i]);
-		const entry = { username: u, name: who?.name ?? u, image: who?.image ?? null };
+		const entry = {
+			username: u,
+			name: who?.name ?? u,
+			image: who?.image ?? null,
+			unread: unread.get(f._id) ?? 0
+		};
 		if (f.status === 'accepted') list.friends.push(entry);
 		else list[f.from === user.id ? 'outgoing' : 'incoming'].push(entry);
 	});
+	list.friends.sort((a, b) => b.unread - a.unread); // stable: unread first, then newest friendship
 	return list;
 });
 
@@ -176,14 +195,21 @@ export const removeFriend = command(username, async (name) => {
 export const dmThread = query(username, async (name) => {
 	const user = requireUser();
 	const other = await friendId(user.id, name);
+	const conv = pairKey(user.id, other);
 	const [names, docs] = await Promise.all([
 		namesOf([other]),
-		dms
-			.find({ conv: pairKey(user.id, other) })
-			.sort(NEWEST)
-			.limit(DM_KEEP)
-			.toArray()
+		dms.find({ conv }).sort(NEWEST).limit(DM_KEEP).toArray()
 	]);
+	// Viewing the thread marks it read. Conditional, so the 3s poll only writes when something new arrived.
+	const newest = docs.find((m) => m.from === other)?.ts;
+	if (newest)
+		await friendships.updateOne(
+			{
+				_id: conv,
+				$or: [{ [`read.${user.id}`]: { $exists: false } }, { [`read.${user.id}`]: { $lt: newest } }]
+			},
+			{ $set: { [`read.${user.id}`]: newest } }
+		);
 	return {
 		friend: {
 			username: name,

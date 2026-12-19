@@ -18,6 +18,8 @@ export const friendships = db.collection<{
 	from: string; // who sent the request
 	status: 'pending' | 'accepted';
 	createdAt: Date;
+	/** userId → newest message from the other side that this user has seen. */
+	read?: Record<string, Date>;
 }>('friendships');
 /** A renamed-away username, reserved for its previous owner until `until`. */
 export const usernameHolds = db.collection<{ _id: string; userId: string; until: Date }>(
