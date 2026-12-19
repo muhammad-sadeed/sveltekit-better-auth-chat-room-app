@@ -19,7 +19,7 @@
 
 	const MAX_TEXT = 4000;
 	let text = $state('');
-	let sending = $state(false);
+	let pendingSeq = 0;
 
 	// No push channel: poll while the tab is visible, and catch up right away when it comes back.
 	onMount(() => {
@@ -41,17 +41,22 @@
 	async function send(e: SubmitEvent) {
 		e.preventDefault();
 		const t = text.trim();
-		if (!t || sending) return;
-		sending = true;
+		if (!t) return;
+		// Show it right away; the server's refreshed thread replaces the placeholder when it lands.
+		text = '';
+		const optimistic = { id: `pending-${++pendingSeq}`, mine: true, text: t, ts: Date.now() };
 		try {
-			await sendDm({ username: data.username, text: t });
-			text = '';
+			await sendDm({ username: data.username, text: t }).updates(
+				dmThread(data.username).withOverride((cur) => ({
+					...cur,
+					messages: [...cur.messages, optimistic]
+				}))
+			);
 		} catch (err) {
+			if (!text) text = t; // give the text back so it isn't lost
 			toast.error(
 				(err as { body?: { message?: string } })?.body?.message ?? "Couldn't send that message"
 			);
-		} finally {
-			sending = false;
 		}
 	}
 
@@ -232,7 +237,6 @@
 					size="icon"
 					class="size-10 rounded-full"
 					disabled={!text.trim()}
-					loading={sending}
 					aria-label="Send"
 					title="Send"
 				>

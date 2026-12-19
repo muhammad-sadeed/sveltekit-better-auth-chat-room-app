@@ -63,6 +63,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — performance: functions next to the database, optimistic DMs (Claude)
+
+- Cause of the sluggishness: Vercel functions ran in `iad1` (Washington) while Atlas is in Mumbai — ~200 ms per query, and pages/actions run 5–11 queries in sequence (home ≈ 1 s+ of DB time, sending a DM ≈ 2 s+). `adapter({ regions: ['bom1'] })` in `vite.config.ts` puts functions in Mumbai next to the cluster. If Atlas ever moves, move this too.
+- DM send is optimistic (`sendDm(...).updates(dmThread(u).withOverride(...))`): the message shows instantly, input clears, no send-button spinner; on failure the text is restored and a toast shows.
+
 ### 2026-12-19 — read receipts + online indicator (Claude)
 
 - Receipts: `dmThread` returns `seenUpTo` = the friend's `friendships.read.<friendId>` marker; the DM page shows "Seen"/"Sent" under my message when it's the last one. Marker is set when the friend's DM page fetches the thread (while their tab is visible, focused or not).
