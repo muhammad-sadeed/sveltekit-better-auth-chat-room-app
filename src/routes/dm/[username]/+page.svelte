@@ -3,7 +3,7 @@
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '@yusufceng1z/ding-svelte';
 	import { ArrowLeft, MessagesSquare, SendHorizontal, UserX } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';

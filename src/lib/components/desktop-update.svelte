@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '@yusufceng1z/ding-svelte';
 
 	const TOAST_ID = 'desktop-update';
 
@@ -18,23 +18,23 @@
 
 		let currentVersion = '';
 		let lastPercent = -1;
-		let dismissedFor: string | null = null;
+		// Offer each version once per session: no re-nagging after the user closes it.
+		let offered: string | null = null;
 		let receivedEvent = false;
 
 		const show = (status: DesktopUpdateStatus) => {
 			switch (status.state) {
 				case 'available': {
-					if (dismissedFor === status.version) return;
+					if (offered === status.version) return;
+					offered = status.version;
 					lastPercent = -1;
 					toast.info('Update available', {
 						id: TOAST_ID,
 						description: currentVersion
 							? `v${currentVersion} → v${status.version} is ready to download.`
 							: `v${status.version} is ready to download.`,
-						duration: Infinity,
-						closeButton: true,
-						action: { label: 'Update', onClick: () => void updates.download() },
-						onDismiss: () => (dismissedFor = status.version)
+						duration: 0,
+						action: { label: 'Update', onClick: () => void updates.download() }
 					});
 					break;
 				}
@@ -45,7 +45,8 @@
 					toast.loading('Downloading update…', {
 						id: TOAST_ID,
 						description: `${percent}%`,
-						duration: Infinity
+						duration: 0,
+						progress: percent / 100
 					});
 					break;
 				}
@@ -54,8 +55,7 @@
 					toast.success('Update ready to install', {
 						id: TOAST_ID,
 						description: `v${status.version} downloaded. Restart to finish.`,
-						duration: Infinity,
-						closeButton: true,
+						duration: 0,
 						action: { label: 'Restart', onClick: () => void updates.install() }
 					});
 					break;
@@ -64,8 +64,7 @@
 					toast.error('Update failed', {
 						id: TOAST_ID,
 						description: status.message,
-						duration: 10_000,
-						closeButton: true
+						duration: 10_000
 					});
 					break;
 				// Background checks are intentionally silent; only actionable

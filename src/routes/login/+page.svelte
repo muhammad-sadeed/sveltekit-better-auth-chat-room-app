@@ -6,16 +6,16 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { signIn, signInWithGoogle, signUp } from '#lib/auth.remote.ts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '@yusufceng1z/ding-svelte';
 
 	let isSignUp = $state(false);
 
 	$effect(() => {
 		if (signUp.result?.error) {
-			toast(signUp.result.error);
+			toast.error(signUp.result.error);
 		}
 		if (signIn.result?.error) {
-			toast(signIn.result.error);
+			toast.error(signIn.result.error);
 		}
 	});
 

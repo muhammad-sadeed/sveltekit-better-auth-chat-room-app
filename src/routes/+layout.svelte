@@ -1,15 +1,18 @@
 <script lang="ts">
 	import './layout.css';
 	import favicon from '#lib/assets/favicon.svg';
-	import { ModeWatcher } from 'mode-watcher';
+	import { ModeWatcher, mode } from 'mode-watcher';
 	import type { LayoutProps } from './$types';
-	import { Toaster } from '#lib/components/ui/sonner/index.js';
+	import { Toaster, toast } from '@yusufceng1z/ding-svelte';
 	import DesktopUpdate from '#lib/components/desktop-update.svelte';
 	import { onNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { isAndroidApp } from '#lib/android.ts';
 
 	let { children }: LayoutProps = $props();
+
+	// Follow the app's light/dark toggle, not just the OS setting.
+	$effect(() => toast.configure({ theme: mode.current ?? 'system' }));
 
 	// Records the Android app flag from `?source=twa` on first load.
 	onMount(isAndroidApp);
@@ -31,6 +34,6 @@
 </svelte:head>
 
 <ModeWatcher />
-<Toaster />
+<Toaster position="bottom-right" />
 <DesktopUpdate />
 {@render children()}
