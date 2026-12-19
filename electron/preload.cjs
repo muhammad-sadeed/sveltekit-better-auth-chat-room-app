@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
 	getVersion: () => ipcRenderer.invoke('app:get-version'),
 	overlay: {
 		open: (code, messages) => ipcRenderer.invoke('overlay:open', String(code), messages),
+		openDm: (username) => ipcRenderer.invoke('overlay:open-dm', String(username)),
 		close: (messages) => ipcRenderer.invoke('overlay:close', messages),
 		takeHandoff: (code) => ipcRenderer.invoke('overlay:take-handoff', String(code))
 	},

@@ -4,7 +4,16 @@
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { toast } from '@yusufceng1z/ding-svelte';
-	import { ArrowLeft, MessagesSquare, Flag, SendHorizontal, UserX } from '@lucide/svelte';
+	import {
+		ArrowLeft,
+		MessagesSquare,
+		Flag,
+		Maximize2,
+		PictureInPicture2,
+		SendHorizontal,
+		UserX
+	} from '@lucide/svelte';
+	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -14,6 +23,7 @@
 	import Avatar from '#lib/components/avatar.svelte';
 	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
+	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import { dmThread, sendDm } from '#lib/social.remote.ts';
 
 	let { data } = $props();
@@ -22,9 +32,25 @@
 	let text = $state('');
 	let pendingSeq = 0;
 	let report: ReportDialog | undefined = $state();
+	let canPopOut = $state(false);
+	let canExpand = $state(false);
+
+	// Desktop pop-out window: see-through, chat only (see electron/main.mjs `overlay:open-dm`).
+	const overlay = page.url.searchParams.has('overlay');
+
+	async function popOut() {
+		await window.desktop?.overlay?.openDm?.(data.username);
+	}
+
+	async function expand() {
+		await window.desktop?.overlay?.close([]);
+	}
 
 	// No push channel: poll while the tab is visible, and catch up right away when it comes back.
 	onMount(() => {
+		canPopOut = !overlay && !!window.desktop?.overlay?.openDm;
+		canExpand = !!window.desktop?.overlay;
+		if (overlay) document.documentElement.classList.add('overlay');
 		const poll = () => {
 			const thread = dmThread(data.username);
 			const status = (thread.error as { status?: number } | undefined)?.status;
@@ -37,6 +63,7 @@
 		return () => {
 			clearInterval(timer);
 			document.removeEventListener('visibilitychange', poll);
+			document.documentElement.classList.remove('overlay');
 		};
 	});
 
@@ -93,12 +120,19 @@
 	<title>{dmThread(data.username).current?.friend.name ?? `@${data.username}`} · P2P Chat</title>
 </svelte:head>
 
-<ChatBackdrop class="absolute inset-0 -z-10" />
+{#if !overlay}
+	<ChatBackdrop class="absolute inset-0 -z-10" />
+{/if}
 
-<div class="mx-auto flex h-dvh max-w-3xl flex-col sm:p-4">
+<div class={['mx-auto flex h-dvh flex-col', overlay ? 'p-1' : 'max-w-3xl sm:p-4']}>
 	<section
 		aria-label="Direct messages"
-		class="relative flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border bg-card duration-300 fade-in slide-in-from-bottom-1 motion-reduce:animate-none sm:rounded-2xl sm:border sm:shadow-sm"
+		class={[
+			'relative flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border duration-300 fade-in motion-reduce:animate-none',
+			overlay
+				? 'rounded-2xl border bg-background/75 shadow-lg'
+				: 'bg-card slide-in-from-bottom-1 sm:rounded-2xl sm:border sm:shadow-sm'
+		]}
 	>
 		<svelte:boundary>
 			{#snippet pending()}
@@ -139,44 +173,93 @@
 
 			{@const thread = await dmThread(data.username)}
 
-			<header class="flex items-center gap-3 border-b px-4 py-3">
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					href="/friends"
-					class="text-muted-foreground"
-					aria-label="Back to friends"
-					title="Back to friends"
+			{#if overlay}
+				<!-- Frameless window: this bar is the drag handle. -->
+				<header
+					class="flex h-8 shrink-0 items-center justify-between gap-2 pr-1 pl-3 [-webkit-app-region:drag]"
 				>
-					<ArrowLeft />
-				</Button>
-				<Avatar
-					name={thread.friend.name}
-					image={thread.friend.image}
-					online={thread.friend.online}
-				/>
-				<div class="flex min-w-0 flex-col">
-					<span class="truncate text-base font-medium">{thread.friend.name}</span>
-					<span class="truncate text-sm text-muted-foreground">
-						@{thread.friend.username} · {presence(thread.friend)}
+					<span class="flex min-w-0 items-center gap-2">
+						<Avatar
+							name={thread.friend.name}
+							image={thread.friend.image}
+							online={thread.friend.online}
+							class="size-5 text-[10px]"
+						/>
+						<span class="truncate text-sm font-medium">{thread.friend.name}</span>
+						<span class="truncate text-xs text-muted-foreground">{presence(thread.friend)}</span>
 					</span>
-				</div>
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					class="ml-auto text-muted-foreground"
-					aria-label="Report @{thread.friend.username}"
-					title="Report user"
-					onclick={() => report?.show({ kind: 'user', username: thread.friend.username })}
-				>
-					<Flag />
-				</Button>
-			</header>
+					{#if canExpand}
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							class="text-muted-foreground [-webkit-app-region:no-drag]"
+							onclick={expand}
+							title="Back to full window"
+							aria-label="Back to full window"
+						>
+							<Maximize2 />
+						</Button>
+					{/if}
+				</header>
+			{:else}
+				<header class="flex items-center gap-3 border-b px-4 py-3">
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						href="/friends"
+						class="text-muted-foreground"
+						aria-label="Back to friends"
+						title="Back to friends"
+					>
+						<ArrowLeft />
+					</Button>
+					<Avatar
+						name={thread.friend.name}
+						image={thread.friend.image}
+						online={thread.friend.online}
+					/>
+					<div class="flex min-w-0 flex-col">
+						<span class="truncate text-base font-medium">{thread.friend.name}</span>
+						<span class="truncate text-sm text-muted-foreground">
+							@{thread.friend.username} · {presence(thread.friend)}
+						</span>
+					</div>
+					<div class="ml-auto flex shrink-0 items-center gap-1">
+						{#if canPopOut}
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								class="text-muted-foreground"
+								onclick={popOut}
+								title="Pop out chat"
+								aria-label="Pop out chat"
+							>
+								<PictureInPicture2 />
+							</Button>
+						{/if}
+						<AlwaysOnTopToggle variant="ghost" size="icon-sm" />
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="text-muted-foreground"
+							aria-label="Report @{thread.friend.username}"
+							title="Report user"
+							onclick={() => report?.show({ kind: 'user', username: thread.friend.username })}
+						>
+							<Flag />
+						</Button>
+					</div>
+				</header>
+			{/if}
 
 			<MessageScroller.Provider autoScroll>
 				<MessageScroller.Root class="min-h-0 flex-1">
 					<MessageScroller.Viewport>
-						<MessageScroller.Content class="gap-1 px-4 py-6" role="log" aria-live="polite">
+						<MessageScroller.Content
+							class={['gap-1', overlay ? 'px-3 py-2' : 'px-4 py-6']}
+							role="log"
+							aria-live="polite"
+						>
 							{@const list = thread.messages}
 							{#each list as m, i (m.id)}
 								{@const first = startsGroup(list, i)}
@@ -197,8 +280,16 @@
 														</time>
 													</Message.Header>
 												{/if}
-												<div class="group/msg flex items-center gap-1">
-													<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
+												<div
+													class={[
+														'group/msg flex max-w-[80%] items-center gap-1',
+														m.mine && 'self-end'
+													]}
+												>
+													<Bubble.Root
+														variant={m.mine ? 'default' : 'muted'}
+														class="max-w-full min-w-0"
+													>
 														<Bubble.Content
 															class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
 														>
@@ -253,7 +344,10 @@
 				</MessageScroller.Root>
 			</MessageScroller.Provider>
 
-			<form onsubmit={send} class="flex items-center gap-2 border-t px-3 py-3">
+			<form
+				onsubmit={send}
+				class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
+			>
 				<Input
 					bind:value={text}
 					placeholder="Message @{thread.friend.username}"

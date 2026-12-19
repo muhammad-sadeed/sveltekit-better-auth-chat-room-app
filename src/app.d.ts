@@ -44,6 +44,8 @@ declare global {
 			overlay?: {
 				/** Opens the see-through chat window and hides this one. */
 				open(code: string, messages: unknown[]): Promise<boolean>;
+				/** Opens a DM in the see-through window (shell ≥ 0.0.5; absent on older shells). */
+				openDm?(username: string): Promise<boolean>;
 				/** From the pop-out: close it and bring the main window back. */
 				close(messages: unknown[]): Promise<void>;
 				/** Messages the other window handed over (once), or null. */

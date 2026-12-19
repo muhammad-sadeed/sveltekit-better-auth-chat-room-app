@@ -63,6 +63,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — desktop: pop-out stays on top over games, DM pop-out (Claude, via 2 agents)
+
+- Bug (Windows, Roblox): clicking the game then the chat dropped the pop-out behind the game. The default always-on-top level ('floating') loses to borderless/fullscreen apps. `pinOnTop()` now uses level `'screen-saver'` + `moveTop()`, and `keepPinned()` re-asserts on blur/focus/show for the pop-out and the main window (the toggle uses the same level). Not verifiable on macOS; needs a Windows check with a game.
+- DM pop-out: `overlay:open-dm` IPC (username regex) → shared `openOverlay(page, back)`; preload `desktop.overlay.openDm` (shell ≥ 0.0.5, feature-detected). `/dm/<u>?overlay=1` shows a drag bar (avatar, name, presence, back to full window) + messages + composer on the see-through panel. Nothing handed over (DMs are server-side); main window hides and comes back on the DM. Always-on-top toggle added to the DM and /friends headers.
+- Fix (live since the reports change): own DM messages sat on the left and short ones wrapped — the report-flag wrapper had no `data-slot`, so the message's `self-end` skipped it, and the bubble's `max-w-[80%]` measured against a shrink-wrapped box. Wrapper now `max-w-[80%]` + `self-end` when mine; bubble `max-w-full`.
+- E2E (Electron via Playwright on macOS + headless peer, cleaned up): DM pop-out frameless/transparent/on top, main hidden, chat both ways, stays on top after blur, toggle, back to full window, room pop-out regression, bad usernames refused; alignment at 1100/375px.
+
 ### 2026-12-20 — home: recent chats card (Claude)
 
 - `friends()` entries get `last: {text (≤140 chars), mine, ts} | null` — newest DM per conversation via one `$group` aggregate, run alongside the unread query.
