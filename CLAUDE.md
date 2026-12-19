@@ -63,6 +63,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — admin panel + reports (Claude, via 5 agents)
+
+- Admins = better-auth user ids in env `ADMIN_USER_IDS` (comma-separated, lowercased; ids only — an unverified password sign-up could claim an email). `requireAdmin()` throws 404 for everyone else; `/admin` layout guard does the same (signed out too, no login redirect), so the panel's existence isn't revealed. Remote functions are checked individually (they're HTTP endpoints independent of the route guard).
+- `/admin` Overview (counts + every collection's count/size), Users (search name/email/username, 25/page, detail with sessions/IP/UA, friends/rooms/report counts, last seen), Reports (open/resolved queue, resolve/reopen). Actions: sign out everywhere, reset username (profile deleted; old name held 30 days under `admin-reset` so nobody, incl. the user, can retake it), remove avatar, delete account (full cleanup; refuses self/other admins). Admin ids canonicalized (`userIdArg`) — an uppercased id passed ObjectId.isValid and skipped the admin check. Every mutation logged to `adminlog`.
+- Reports (`reports` collection): "Report a problem" in Settings (bug + page + UA), report a user (friend row, DM header), report a DM message (flag on friend's messages; stores a snapshot of that one message only — admins never get whole conversations; reporter must be in the conversation and not the author). Reasons: spam/harassment/impersonation/inappropriate/other. 10/h per kind per user.
+- Gotchas hit: remote-form hidden fields must be created with `form.fields.x.as('hidden', v)` (plain inputs → `form_field_unbound`); pages used 1-based page numbers vs 0-based server.
+- Verified: security review (all admin functions gated, no XSS, no DM exfiltration via reports) + E2E 6/6 with 3 users (non-admin 404 incl. direct calls, search/detail, all report kinds + refusals, resolve/reopen, every admin action + cleanup, HTML in reports shown literally, light/dark). +4 unit tests (44).
+- Known: reports have no retention/TTL (kept as evidence after account deletion, shown as "Deleted user"); admin reads aren't logged; revoke/reset/remove-avatar may target admins.
+
 ### 2026-12-20 — performance: functions next to the database, optimistic DMs (Claude)
 
 - Cause of the sluggishness: Vercel functions ran in `iad1` (Washington) while Atlas is in Mumbai — ~200 ms per query, and pages/actions run 5–11 queries in sequence (home ≈ 1 s+ of DB time, sending a DM ≈ 2 s+). `adapter({ regions: ['bom1'] })` in `vite.config.ts` puts functions in Mumbai next to the cluster. If Atlas ever moves, move this too.

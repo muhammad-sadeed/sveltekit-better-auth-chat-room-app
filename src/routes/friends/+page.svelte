@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ArrowLeft, Check, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
+	import { ArrowLeft, Check, Flag, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -8,6 +8,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
+	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import {
 		myUsername,
@@ -17,6 +18,8 @@
 		respondFriend,
 		removeFriend
 	} from '#lib/social.remote.ts';
+
+	let report: ReportDialog | undefined = $state();
 
 	// New messages and requests show up without a reload (no push channel; poll while visible).
 	onMount(() => {
@@ -184,6 +187,16 @@
 							size="icon-sm"
 							variant="ghost"
 							class="text-muted-foreground"
+							aria-label="Report @{p.username}"
+							title="Report"
+							onclick={() => report?.show({ kind: 'user', username: p.username })}
+						>
+							<Flag />
+						</Button>
+						<Button
+							size="icon-sm"
+							variant="ghost"
+							class="text-muted-foreground"
 							aria-label="Remove friend"
 							title="Remove friend (deletes your messages)"
 							onclick={() =>
@@ -221,3 +234,5 @@
 		{/if}
 	</svelte:boundary>
 </main>
+
+<ReportDialog bind:this={report} />

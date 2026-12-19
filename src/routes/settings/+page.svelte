@@ -8,6 +8,8 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { reportBug } from '#lib/reports.remote.ts';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { myProfile, uploadAvatar, removeAvatar, changeUsername } from '#lib/profile.remote.ts';
 	import { getUser } from '#lib/auth.remote.ts';
@@ -225,5 +227,46 @@
 			<span class="mt-2 text-muted-foreground">Email</span>
 			<span class="text-muted-foreground/80">{me.email}</span>
 		</div>
+
+		<Card.Root>
+			<form
+				{...reportBug.enhance(async ({ submit }) => {
+					try {
+						await submit();
+						if (reportBug.fields.details.issues()?.length) return;
+						reportBug.fields.details.set('');
+						toast.success('Thanks — we got your report');
+					} catch (e) {
+						toast.error(
+							(e as { body?: { message?: string } })?.body?.message ?? "Couldn't send the report"
+						);
+					}
+				})}
+				class="flex flex-col gap-6"
+			>
+				<Card.Header>
+					<Card.Title>Report a problem</Card.Title>
+					<Card.Description>Found a bug or have feedback? Tell us what happened.</Card.Description>
+				</Card.Header>
+				<Card.Content class="grid gap-2">
+					<Label for="bug-details">Details</Label>
+					<textarea
+						{...reportBug.fields.details.as('text')}
+						id="bug-details"
+						rows="4"
+						maxlength={2000}
+						required
+						class="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					></textarea>
+					<input {...reportBug.fields.page.as('hidden', page.url.pathname)} />
+					{#each reportBug.fields.details.issues() ?? [] as issue (issue.message)}
+						<p class="text-sm text-destructive">{issue.message}</p>
+					{/each}
+				</Card.Content>
+				<Card.Footer>
+					<Button type="submit" class="w-full" loading={reportBug.pending > 0}>Send report</Button>
+				</Card.Footer>
+			</form>
+		</Card.Root>
 	</svelte:boundary>
 </main>
