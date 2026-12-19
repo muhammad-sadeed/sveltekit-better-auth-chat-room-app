@@ -9,9 +9,13 @@ export { USERNAME, pairKey } from './social-pure.ts';
 /** DMs kept per conversation; older ones are deleted on send. */
 export const DM_KEEP = 20;
 
-export const profiles = db.collection<{ _id: string; username: string; renames?: Date[] }>(
-	'profiles'
-); // _id = user id
+export const profiles = db.collection<{
+	_id: string; // user id
+	username: string;
+	renames?: Date[];
+	/** Last heartbeat from any open, visible tab. */
+	lastSeen?: Date;
+}>('profiles');
 export const friendships = db.collection<{
 	_id: string; // pairKey
 	users: [string, string];
@@ -107,3 +111,6 @@ export async function deleteSocial(userId: string) {
 		dms.deleteMany({ conv: { $regex: `(^|:)${userId.replace(/[^a-zA-Z0-9]/g, '')}(:|$)` } })
 	]);
 }
+
+/** Heartbeats come every 60s from visible tabs; a bit of slack for a late one. */
+export const ONLINE_MS = 90_000;

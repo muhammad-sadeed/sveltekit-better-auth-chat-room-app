@@ -63,6 +63,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-19 — read receipts + online indicator (Claude)
+
+- Receipts: `dmThread` returns `seenUpTo` = the friend's `friendships.read.<friendId>` marker; the DM page shows "Seen"/"Sent" under my message when it's the last one. Marker is set when the friend's DM page fetches the thread (while their tab is visible, focused or not).
+- Presence: root layout calls `heartbeat` (remote command) on mount, every 60s and on visibility change while visible (skipped on /login) → `profiles.lastSeen`, written at most every 30s, rate-limited 10/min. Online = seen within 90s (`ONLINE_MS`). `friends()` entries get `online` (accepted friends only; requests never reveal it); `dmThread().friend` gets `online` + `lastSeen`. Avatar shows a green dot; DM header shows "Online" / "Active Nm|h|d ago" / "Offline".
+- Avatar component: size/text classes go on the outer wrapper (holds the dot).
+- Known: no "hide my activity" setting; any visible app tab (room, pop-out, Android bubble) counts as online; a closed tab stays "online" up to 90s.
+
 ### 2026-12-19 — unread DMs (Claude)
 
 - `friendships.read.<userId>` = newest message from the other side that user has seen; set by `dmThread` (conditional update, so the 3s poll writes only when something new arrived).

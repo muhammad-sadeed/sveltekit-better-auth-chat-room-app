@@ -48,8 +48,8 @@
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
-{#snippet person(p: { username: string; name: string; image: string | null })}
-	<Avatar name={p.name} image={p.image} />
+{#snippet person(p: { username: string; name: string; image: string | null; online?: boolean })}
+	<Avatar name={p.name} image={p.image} online={p.online} />
 	<span class="flex min-w-0 flex-1 flex-col">
 		<span class="truncate text-sm font-medium">{p.name}</span>
 		<span class="truncate text-xs text-muted-foreground">@{p.username}</span>
