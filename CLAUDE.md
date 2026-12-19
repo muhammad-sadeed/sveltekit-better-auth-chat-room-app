@@ -31,6 +31,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/routes/room/[code]/+page.server.ts` — checks room exists (and bumps `lastUsedAt`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
 - `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
 - `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
+- `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
@@ -61,6 +62,17 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-19 — friends & DMs (Claude, via 4 agents)
+
+- Usernames: `/friends` asks once for a unique @username (3–20 `a-z0-9_`, lowercase). Set once, never changed (a freed name could be taken to impersonate). Reserved names (admin, support…) refused. Stored in `profiles` `{_id: userId, username}` (unique index) — better-auth's tables untouched.
+- Friends: add by username → request; receiver accepts/declines, sender can cancel; adding someone who already asked you (or simultaneous mutual requests) accepts. `friendships` `{_id: pairKey, users, from, status}`. Caps: 50 pending incoming, 500 friends. Home nav Friends button with a dot for pending requests.
+- DMs (`/dm/<username>`, friends only): **stored server-side**, newest 20 per conversation kept (trimmed by `_id` on send). DM page polls every 3s while visible (Vercel has no websockets); stops on 401/404. Text only.
+- Unfriending deletes the pair's DMs; deleting the account deletes profile, friendships, DMs (cleanup failure logged, not a 500). Names shown via `cleanName`.
+- Limits: DMs 30/min, friend requests 30/h, accept/decline/remove 60/10min, username 10/h.
+- Form errors use `invalid(issue.username(...))` — a returned `{error}` counts as success, which resets the form and refreshes every query (wiped the retyped input).
+- Code: `src/lib/server/social.ts` (+ dependency-free `social-pure.ts`), `src/lib/social.remote.ts`, `src/routes/friends`, `src/routes/dm/[username]`. +8 unit tests (37).
+- Review fixed: mutual-request 500, trim over-deleting on same-ms ties, DM orphaned by unfriend race, rename impersonation, unhandled poll rejections. E2E (3 users, real Mongo, cleaned up): usernames, requests/accept/decline/cancel, live DM both ways, HTML shown as text, 25 → 20 kept, non-friend blocked (UI + direct remote call), unfriend live, light/dark, race, stale accept. Not verified live: server refusing a username change (code path read only).
 
 ### 2026-12-18 — fix: Mongo client stuck after a failed connect (Claude)
 
