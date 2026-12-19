@@ -65,6 +65,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — admin: bulk users, sessions, rooms, moderation, log, database, site (Claude, via 5 agents)
+
+- Users tab: filters (verified, username, provider, joined after/before; URL params) + select → bulk sign out / delete (self and admins skipped, one log entry each; shared `deleteUserFully`, cleanup failure logged not thrown).
+- New tabs: Sessions (all sessions, revoke one; never returns tokens; own session refused, id lowercased), Rooms (prefix search, delete one/bulk), Log (adminlog, action filter), Database (`admin-db.ts`: any collection, search by `_id` or field=value with string/ObjectId/number/bool coercion; field names `[A-Za-z0-9_.]` so no `$` operators; secret keys (token, password, *Token, value, nonce, otp, hash, code…) redacted in output and refused as search fields; deleteDoc refused for `user`, `account`, `adminlog`, `reports`), Site (`site.ts` doc `site/config`, 15s per-instance cache: banner {text, tone} shown on every page via root layout data, dismissible per session; maintenance {on, message}).
+- Reports: "Delete message" on message reports (DM deleted, report resolved, `messageDeleted`).
+- Maintenance (hooks, before the gate): non-admins get an inline 503 page (not `+error.svelte`: errors thrown in `handle` render `error.html`), data requests 503, signed-in non-admin remote calls 503 except `signOut` (by pathname segment only — a `?/remote=signOut` query exemption let any page bypass it). `/login`, `/verify`, `/api/*`, `/.well-known/*` stay up; signed-out remote calls (sign-in) work; admins unaffected. No sign-in link on the page (doesn't reveal admin).
+- Verified: security review (all 22 admin functions gated, injection/redaction, no lockout) + E2E on a throwaway memory DB (4 users via UI): non-admin 404s incl. direct calls, filters + bulk, sessions (no token in any response), rooms, delete reported message, log filter, database redaction/search/refusals, banner, maintenance on/off incl. admin sign-in during maintenance. Bug found+fixed: banner Dismiss read `banner` after nulling it.
+- Known: banner/maintenance lag up to 15s across instances; site config fails open (maintenance off) if the DB is down; user filters use `distinct` lists (fine at small scale).
+
 ### 2026-12-20 — email verification + username before using the app (Claude, via 4 agents)
 
 - Email/password sign-up → `/verify` (6-digit code, better-auth `emailOTP`, 10 min, 5 tries, `resendStrategy: 'reuse'`) → `/welcome` (pick username) → app. Google sign-ups skip the code. Gate in `hooks.server.ts` (page requests only): unverified → `/verify?send=1&email=` (page auto-requests a code), no username → `/welcome`.

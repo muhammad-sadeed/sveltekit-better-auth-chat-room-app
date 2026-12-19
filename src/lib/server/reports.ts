@@ -16,6 +16,7 @@ export const reports = db.collection<{
 	status: 'open' | 'resolved';
 	createdAt: Date;
 	resolvedAt?: Date;
+	messageDeleted?: boolean;
 }>('reports');
 
 reports

@@ -7,7 +7,12 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-	import { adminReports, adminSetReportStatus, adminStats } from '#lib/admin.remote.ts';
+	import {
+		adminReports,
+		adminSetReportStatus,
+		adminStats,
+		adminDeleteReportedMessage
+	} from '#lib/admin.remote.ts';
 
 	const PER_PAGE = 25;
 	const status = $derived(page.url.searchParams.get('status') === 'resolved' ? 'resolved' : 'open');
@@ -29,6 +34,20 @@
 				adminReports({ status, page: pageNo - 1 }).refresh(),
 				adminStats().refresh()
 			]);
+		} catch (e) {
+			toast.error((e as { body?: { message?: string } })?.body?.message ?? 'Something went wrong');
+		} finally {
+			busy = '';
+		}
+	}
+
+	async function delMsg(id: string) {
+		if (!confirm('Delete the reported message from the conversation?')) return;
+		busy = id;
+		try {
+			await adminDeleteReportedMessage(id);
+			await adminReports({ status, page: pageNo - 1 }).refresh();
+			toast.success('Message deleted');
 		} catch (e) {
 			toast.error((e as { body?: { message?: string } })?.body?.message ?? 'Something went wrong');
 		} finally {
@@ -119,6 +138,34 @@
 							{dateFmt.format(r.message.ts)}
 						</footer>
 					</blockquote>
+					<div class="flex items-center gap-2">
+						{#if r.messageDeleted}
+							<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+								Message deleted
+							</span>
+						{:else}
+							<Button
+								variant="destructive"
+								size="sm"
+								loading={busy === r.id}
+								onclick={() => delMsg(r.id)}
+							>
+								Delete message
+							</Button>
+						{/if}
+					</div>
+				{/if}
+
+				{#if r.kind === 'user' && r.target}
+					<div>
+						<Button
+							variant="outline"
+							size="sm"
+							href={resolve('/admin/users/[id]', { id: r.target.id })}
+						>
+							Open user
+						</Button>
+					</div>
 				{/if}
 
 				{#if r.details}
