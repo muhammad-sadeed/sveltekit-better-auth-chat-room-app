@@ -15,7 +15,8 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true,
 				experimental: { async: true }
 			},
-			adapter: adapter(),
+			// Same region as the MongoDB Atlas cluster (Mumbai): each query is ~2 ms instead of ~200 ms from iad1.
+			adapter: adapter({ regions: ['bom1'] }),
 			experimental: { remoteFunctions: true }
 		})
 	]
