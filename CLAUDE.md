@@ -63,6 +63,14 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-19 — database outage resilience (Claude)
+
+- Second Atlas blip in 2 days: replica set briefly had no primary (2 secondaries, 1 unknown) → every signed-in page 500'd, recovered in ~2 min.
+- Mongo client `readPreference: 'primaryPreferred'`: pages and sessions keep loading from secondaries while there's no primary; only writes fail.
+- `hooks.server.ts`: a failing `getSession` (only the DB can cause it) returns 503 "temporarily unavailable"; `handleError` maps driver connectivity errors (`isDbDown` in `mongo.ts`) to the same 503 message, logs everything else.
+- `src/error.html`: themed fallback page (system light/dark colors) with a "Try again" link, instead of SvelteKit's bare "500 Internal Error".
+- Verified: dev server pointed at an unreachable DB + a signed session cookie → 503 page with the message. Read fallback not tested against a real no-primary state.
+
 ### 2026-12-19 — friends & DMs (Claude, via 4 agents)
 
 - Usernames: `/friends` asks once for a unique @username (3–20 `a-z0-9_`, lowercase). Set once, never changed (a freed name could be taken to impersonate). Reserved names (admin, support…) refused. Stored in `profiles` `{_id: userId, username}` (unique index) — better-auth's tables untouched.
