@@ -66,6 +66,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — emails match the app (Claude)
+
+- Verification-code and reset emails redesigned in the app's dark theme (`layout()` in `email-pure.ts`): `#0a0a0a` page, `#171717` card with hairline border, 24px radius, wordmark with a bubble mark, message as an incoming chat bubble (the backdrop motif), code in a mono well / light primary button + paste-able link. Table layout + inline styles for email clients; `color-scheme: dark` meta so clients don't invert it. Preheader text. Checked as rendered HTML at 640/375px, not in real clients (Gmail/Outlook may still restyle).
+
 ### 2026-12-20 — forgot password by email link (Claude, via 4 agents)
 
 - `/forgot` (linked from login): email → `requestReset` (always `{ok}`, padded to 2s so timing doesn't reveal accounts) → better-auth `requestPasswordReset` mails a link to our `/reset?token=` page (`sendResetPassword`, `resetEmail()` builds the URL from the origin + a URL-safe token). `/reset` → new password → `resetPassword` → signed in. `revokeSessionsOnPasswordReset`: every other device signed out. Unverified accounts become verified (the link proves the inbox); Google-only accounts get a password. `/forgot`, `/reset` stay up in maintenance; `/reset` sends no referrer.
