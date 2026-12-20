@@ -11,6 +11,10 @@
 	import { resetPassword } from '#lib/auth.remote.ts';
 
 	const token = page.url.searchParams.get('token') ?? '';
+	const confirmValue = $derived(resetPassword.fields.confirm.value() ?? '');
+	const mismatch = $derived(
+		confirmValue !== '' && confirmValue !== (resetPassword.fields.password.value() ?? '')
+	);
 	// Keep the token out of history once read (it's in the hidden field).
 	onMount(() => {
 		if (token) replaceState(resolve('/reset'), {});
@@ -42,22 +46,43 @@
 
 			{#if token}
 				<form id="reset-form" {...resetPassword}>
-					<Card.Content class="grid gap-2">
+					<Card.Content class="grid gap-6">
 						<input {...resetPassword.fields.token.as('hidden', token)} />
-						<Label for="password">New password</Label>
-						<Input
-							{...resetPassword.fields.password.as('password')}
-							id="password"
-							placeholder="At least 8 characters"
-							autocomplete="new-password"
-							minlength={8}
-							maxlength={128}
-							autofocus
-							required
-						/>
-						{#each resetPassword.fields.password.issues() ?? [] as issue (issue.message)}
-							<p class="text-sm text-destructive">{issue.message}</p>
-						{/each}
+						<div class="grid gap-2">
+							<Label for="password">New password</Label>
+							<Input
+								{...resetPassword.fields.password.as('password')}
+								id="password"
+								placeholder="At least 8 characters"
+								autocomplete="new-password"
+								minlength={8}
+								maxlength={128}
+								autofocus
+								required
+							/>
+							{#each resetPassword.fields.password.issues() ?? [] as issue (issue.message)}
+								<p class="text-sm text-destructive">{issue.message}</p>
+							{/each}
+						</div>
+						<div class="grid gap-2">
+							<Label for="confirm">Confirm password</Label>
+							<Input
+								{...resetPassword.fields.confirm.as('password')}
+								id="confirm"
+								placeholder="Type it again"
+								autocomplete="new-password"
+								maxlength={128}
+								aria-invalid={mismatch || undefined}
+								required
+							/>
+							{#if mismatch}
+								<p class="text-sm text-destructive">Passwords don't match</p>
+							{:else}
+								{#each resetPassword.fields.confirm.issues() ?? [] as issue (issue.message)}
+									<p class="text-sm text-destructive">{issue.message}</p>
+								{/each}
+							{/if}
+						</div>
 						{#each resetPassword.fields.token.issues() ?? [] as issue (issue.message)}
 							<p class="text-sm text-destructive">This link is invalid. Request a new one.</p>
 						{/each}
@@ -72,6 +97,7 @@
 						form="reset-form"
 						class="w-full"
 						loading={resetPassword.pending > 0}
+						disabled={mismatch}
 					>
 						Set password
 					</Button>

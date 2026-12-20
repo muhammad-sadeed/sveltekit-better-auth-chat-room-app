@@ -193,8 +193,13 @@ export const requestReset = command(z.object({ email: z.email() }), async ({ ema
 });
 
 export const resetPassword = form(
-	z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/), password: creds.shape.password }),
-	async ({ token, password }, issue) => {
+	z.object({
+		token: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
+		password: creds.shape.password,
+		confirm: z.string().max(128)
+	}),
+	async ({ token, password, confirm }, issue) => {
+		if (password !== confirm) invalid(issue.confirm("Passwords don't match"));
 		if (await overLimit(`resetpw:ip:${getRequestEvent().getClientAddress()}`, 30, 600))
 			invalid(issue.password(TOO_MANY));
 		const expired = () =>

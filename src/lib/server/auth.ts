@@ -61,7 +61,7 @@ export const auth = betterAuth({
 			overrideDefaultEmailVerification: true,
 			async sendVerificationOTP({ email, otp, type }) {
 				if (type !== 'email-verification') throw new Error(`Unsupported OTP type: ${type}`);
-				await sendEmail({ to: email, ...codeEmail(otp) });
+				await sendEmail({ to: email, ...codeEmail(BETTER_AUTH_URL as string, otp) });
 			}
 		}),
 		sveltekitCookies(getRequestEvent)
