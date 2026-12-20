@@ -415,7 +415,10 @@
 												{:else}
 													<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
 														<Bubble.Content
-															class="rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
+															class={[
+																'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
+																m.mine ? 'rounded-br-md' : 'rounded-bl-md'
+															]}
 														>
 															{m.text}
 														</Bubble.Content>

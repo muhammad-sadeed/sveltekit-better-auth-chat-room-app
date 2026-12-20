@@ -83,7 +83,7 @@
 				<form {...setUsername} class="flex flex-col gap-6">
 					<Card.Header>
 						<Card.Title>Pick a username</Card.Title>
-						<Card.Description>Friends add you by it. 3–20 letters, numbers or _.</Card.Description>
+						<Card.Description>Friends add you by it. 3–20 letters, numbers or _</Card.Description>
 					</Card.Header>
 					<Card.Content class="grid gap-2">
 						<Label for="username">Username</Label>
@@ -168,7 +168,7 @@
 					<div
 						class={[
 							'flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors',
-							p.unread ? 'border-primary/40 bg-primary/5 dark:bg-primary/10' : 'bg-card'
+							p.unread ? 'border-primary/40 bg-card' : 'bg-card'
 						]}
 					>
 						{@render person(p)}

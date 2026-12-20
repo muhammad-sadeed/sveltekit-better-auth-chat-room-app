@@ -85,7 +85,29 @@
 			ro.disconnect();
 		};
 	});
+
+	// Static (no user data): structured data for search engines.
+	const jsonLd =
+		'<script type="application/ld+json">' +
+		JSON.stringify({
+			'@context': 'https://schema.org',
+			'@type': 'WebApplication',
+			name: 'P2P Chat',
+			applicationCategory: 'CommunicationApplication',
+			operatingSystem: 'Web, Windows, Android',
+			description:
+				'Private chat rooms that connect browser to browser over WebRTC, with friends and direct messages.',
+			offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
+		}) +
+		'</' +
+		'script>';
 </script>
+
+<svelte:head>
+	<title>P2P Chat · Private chat rooms, browser to browser</title>
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -- static string, no user data -->
+	{@html jsonLd}
+</svelte:head>
 
 <div class="relative flex min-h-screen items-center justify-center px-6 py-10">
 	<ChatBackdrop />
@@ -106,11 +128,11 @@
 			class="animate-in rounded-none border-0 bg-transparent shadow-none ring-0 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
 		>
 			<Card.Header>
-				<Card.Title>{isSignUp ? 'Create your account' : 'Welcome back'}</Card.Title>
+				<Card.Title>{isSignUp ? 'Create an account' : 'Sign in'}</Card.Title>
 				<Card.Description>
 					{isSignUp
-						? 'Pick a name and a password to get started.'
-						: 'Sign in to start or join a conversation.'}
+						? 'Private rooms and messages with your friends'
+						: 'Start a room or pick up a conversation'}
 				</Card.Description>
 			</Card.Header>
 
@@ -152,12 +174,12 @@
 					<form id="auth-form" {...signUp}>
 						<div class="flex flex-col gap-6">
 							<div class="grid gap-2">
-								<Label for="name">Username</Label>
+								<Label for="name">Name</Label>
 								<Input
 									{...signUp.fields.name.as('text')}
 									id="name"
-									placeholder="Username"
-									autocomplete="username"
+									placeholder="Your name"
+									autocomplete="name"
 									required
 								/>
 							</div>

@@ -13,7 +13,6 @@
 	import RecentChats from '#lib/components/recent-chats.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
-	import { fallingLeaves } from '#lib/actions/fallingLeaves.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -48,6 +47,8 @@
 		else el.focus();
 	});
 </script>
+
+<svelte:head><title>P2P Chat</title></svelte:head>
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
@@ -100,8 +101,6 @@
 			</main>
 		</div>
 	{/snippet}
-
-	<div use:fallingLeaves class="pointer-events-none fixed inset-0 -z-10" aria-hidden="true"></div>
 
 	<div class="flex min-h-screen flex-col">
 		<header class="flex justify-center px-6 py-3">
@@ -177,8 +176,15 @@
 				<Card.Root>
 					<Card.Header>
 						<Card.Title>Create a room</Card.Title>
-						<Card.Description>Get a code to share with others.</Card.Description>
+						<Card.Description>Get a code to share with others</Card.Description>
 					</Card.Header>
+					<Card.Content class="grid gap-2">
+						<span class="text-sm text-muted-foreground">Your code will look like</span>
+						<span
+							class="rounded-full bg-muted py-2 text-center font-mono text-lg tracking-wider text-muted-foreground tabular-nums select-none"
+							aria-hidden="true">PFA94 79MJ6</span
+						>
+					</Card.Content>
 					<Card.Footer class="mt-auto">
 						<form {...createRoom} bind:this={createForm} class="w-full">
 							<Button type="submit" class="w-full" loading={createRoom.pending > 0}>
@@ -196,7 +202,7 @@
 					<form {...joinRoom} class="flex h-full flex-col gap-6">
 						<Card.Header>
 							<Card.Title>Join a room</Card.Title>
-							<Card.Description>Enter the code you were given.</Card.Description>
+							<Card.Description>Enter the code you were given</Card.Description>
 						</Card.Header>
 
 						<Card.Content class="grid gap-2">
