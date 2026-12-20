@@ -7,6 +7,7 @@ import {
 	cleanText,
 	cleanTs,
 	makeRateGate,
+	parseVoice,
 	parseImageMeta,
 	sniffImage,
 	mergeMessages,
@@ -185,5 +186,14 @@ describe('tickets', () => {
 	test('junk input fails without throwing', async () => {
 		expect(await verifyTicket(signer.publicKey, { payload: '{', sig: '!!' }, expectOk)).toBeNull();
 		expect(await verifyTicket(signer.publicKey, null, expectOk)).toBeNull();
+	});
+});
+
+describe('parseVoice', () => {
+	test('accepts booleans only', () => {
+		expect(parseVoice({ on: true, muted: false, extra: 1 })).toEqual({ on: true, muted: false });
+		expect(parseVoice({ on: 'true', muted: false })).toBeNull();
+		expect(parseVoice({ on: true })).toBeNull();
+		expect(parseVoice(null)).toBeNull();
 	});
 });

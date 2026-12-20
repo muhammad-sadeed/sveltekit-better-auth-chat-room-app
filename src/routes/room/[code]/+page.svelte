@@ -8,6 +8,9 @@
 		Check,
 		Copy,
 		LogOut,
+		Mic,
+		MicOff,
+		PhoneOff,
 		Maximize2,
 		MessagesSquare,
 		PictureInPicture2,
@@ -83,6 +86,19 @@
 			setTimeout(() => goto(resolve('/')), 800);
 		} catch {
 			toast.error("Couldn't open the chat bubble. Try again.");
+		}
+	}
+
+	let joiningVoice = $state(false);
+	async function joinVoice() {
+		if (!room || joiningVoice) return;
+		joiningVoice = true;
+		try {
+			await room.joinVoice();
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Couldn't start the microphone.");
+		} finally {
+			joiningVoice = false;
 		}
 	}
 
@@ -183,6 +199,11 @@
 	$effect(() => {
 		if (peerCount > 0) hadPeers = true;
 	});
+	// Me (if in voice) plus verified peers in voice.
+	const voiceList = $derived([
+		...(room?.inVoice ? [{ name: 'You', muted: room.muted }] : []),
+		...(room?.voiceList ?? [])
+	]);
 	const peerNames = $derived(
 		Object.values(room?.peers ?? {})
 			.map((p) => p.name)
@@ -324,6 +345,43 @@
 					</p>
 				</div>
 				<div class="flex shrink-0 items-center gap-1">
+					<!-- Voice is hidden in the pop-out and Android bubble (both use ?overlay=1). -->
+					{#if room?.inVoice}
+						<Button
+							variant={room.muted ? 'secondary' : 'ghost'}
+							size="icon-sm"
+							class="text-muted-foreground"
+							onclick={() => room?.toggleMute()}
+							aria-pressed={room.muted}
+							title={room.muted ? 'Unmute' : 'Mute'}
+							aria-label="Mute microphone"
+						>
+							{#if room.muted}<MicOff />{:else}<Mic />{/if}
+						</Button>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="text-destructive"
+							onclick={() => room?.leaveVoice()}
+							title="Leave voice"
+							aria-label="Leave voice"
+						>
+							<PhoneOff />
+						</Button>
+					{:else}
+						<Button
+							variant="ghost"
+							size="sm"
+							class="text-muted-foreground"
+							onclick={joinVoice}
+							disabled={!room || joiningVoice}
+							loading={joiningVoice}
+							title="Talk with everyone in this room"
+						>
+							<Mic />
+							Join voice
+						</Button>
+					{/if}
 					{#if canPopOut || canBubble}
 						<Button
 							variant="ghost"
@@ -344,6 +402,22 @@
 					</Button>
 				</div>
 			</header>
+			{#if voiceList.length}
+				<p
+					class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-sm text-muted-foreground"
+					aria-label="{voiceList.length} in voice"
+				>
+					<span class="font-medium text-foreground">{voiceList.length} in voice</span>
+					{#each voiceList as v, i (i)}
+						<span class="flex items-center gap-1">
+							{#if v.muted}<MicOff class="size-3.5" />{:else}<Mic
+									class="size-3.5 text-emerald-500"
+								/>{/if}
+							{v.name}<span class="sr-only">{v.muted ? ' (muted)' : ' (in voice)'}</span>
+						</span>
+					{/each}
+				</p>
+			{/if}
 		{/if}
 
 		<MessageScroller.Provider autoScroll>
