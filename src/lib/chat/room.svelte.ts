@@ -23,6 +23,7 @@ import {
 	type WireVoice
 } from './protocol.ts';
 import { prepareImage } from './image.ts';
+import { RELAYS } from './inbox-pure.ts';
 
 export { MAX_TEXT } from './protocol.ts';
 export type { ChatMessage } from './protocol.ts';
@@ -97,7 +98,9 @@ export class Room {
 				password: opts.roomKey,
 				// Default is 256 MiB; this fits one image (5 MiB) or a full text history at a time.
 				maxReceiveBytes: 6 * 1024 * 1024,
-				rtcConfig: { iceServers: opts.iceServers }
+				rtcConfig: { iceServers: opts.iceServers },
+				// Known-good relays (trystero's defaults include dead ones that slow joining).
+				relayConfig: { urls: RELAYS }
 			},
 			opts.code
 		);

@@ -8,15 +8,23 @@ import {
 	incomingCall,
 	startCall
 } from '#lib/calls.remote.ts';
+import { dmThread, friends } from '#lib/social.remote.ts';
+import { page } from '$app/state';
+import { inbox, pollEvery } from './inbox.svelte.ts';
 
 type Status = 'ringing' | 'connecting' | 'connected';
 type Incoming = { username: string; name: string; image: string | null; startedAt: number };
 
 /** After an answer, give up if the friend's audio hasn't shown up by then. */
 const CONNECT_MS = 30_000;
+// Polls are the fallback; while the inbox is connected, pokes bring changes and polls slow down.
 const POLL_MS = 3_000;
+const POLL_SLOW_MS = 10_000;
 const TICKET_REFRESH_MS = 5 * 60_000;
 const INCOMING_POLL_MS = 5_000;
+const INCOMING_POLL_SLOW_MS = 15_000;
+/** Routes showing friends() (home list, /friends, sidebar). */
+const FRIEND_ROUTES = ['/', '/friends', '/dm/[username]'];
 
 const message = (err: unknown, fallback: string) =>
 	(err as { body?: { message?: string } })?.body?.message ??
@@ -38,6 +46,11 @@ class CallManager {
 	room = $state.raw<Room | null>(null);
 
 	#timers: ReturnType<typeof setTimeout>[] = [];
+	#stopPoll: (() => void) | null = null;
+	/** My poke inbox topic, from incomingCall (null: signed out / not yet known). */
+	#own = $state<string | null>(null);
+	/** Re-checks the current call's server state now (on a poke). */
+	#pollNow: (() => void) | null = null;
 	#stopEffect: (() => void) | null = null;
 	#seq = 0;
 	#answeredSeq = -1;
@@ -58,7 +71,8 @@ class CallManager {
 		}
 		const seq = this.#begin(username, name, true);
 		try {
-			const { joined } = await startCall(username);
+			const { joined, inbox: theirs } = await startCall(username);
+			void inbox.poke(theirs, 'call');
 			if (seq !== this.#seq) return;
 			this.#pollServer(seq);
 			if (joined) this.#answered(seq);
@@ -73,7 +87,7 @@ class CallManager {
 		if (this.incoming?.username === username) this.incoming = null;
 		const seq = this.#begin(username, name, false);
 		try {
-			await acceptCall(username);
+			void inbox.poke((await acceptCall(username)).inbox, 'call');
 			if (seq !== this.#seq) return;
 			this.#pollServer(seq);
 			this.#answered(seq);
@@ -84,7 +98,9 @@ class CallManager {
 
 	decline(username: string) {
 		if (this.incoming?.username === username) this.incoming = null;
-		endCall(username).catch(() => {});
+		endCall(username)
+			.then((r) => inbox.poke(r?.inbox, 'call'))
+			.catch(() => {});
 	}
 
 	/**
@@ -95,7 +111,11 @@ class CallManager {
 		const f = this.friend;
 		if (!f) return Promise.resolve();
 		this.#seq++;
-		const done = tellServer ? endCall(f.username).catch(() => {}) : Promise.resolve();
+		const done = tellServer
+			? endCall(f.username)
+					.then((r) => void inbox.poke(r?.inbox, 'call'))
+					.catch(() => {})
+			: Promise.resolve();
 		this.#teardown();
 		if (reason) toast.info(reason);
 		return done;
@@ -120,7 +140,7 @@ class CallManager {
 				const status = (err as { status?: number })?.status;
 				// Unfriended or signed out: won't come back. Anything else (network): try again next tick.
 				if (seq === this.#seq && (status === 404 || status === 401)) this.hangup('Call ended');
-				return;
+				return false;
 			}
 			if (seq !== this.#seq) return;
 			const s = state.current;
@@ -130,7 +150,8 @@ class CallManager {
 			else if (s === null)
 				this.hangup(this.status === 'ringing' && this.outgoing ? 'No answer' : 'Call ended', false);
 		};
-		this.#timers.push(setInterval(poll, POLL_MS));
+		this.#pollNow = () => void poll();
+		this.#stopPoll = pollEvery(poll, POLL_MS, POLL_SLOW_MS);
 	}
 
 	/** Answered: both sides join the call's P2P room only now, so nobody is heard before Accept. */
@@ -192,6 +213,8 @@ class CallManager {
 	#teardown() {
 		for (const t of this.#timers) clearTimeout(t);
 		this.#timers = [];
+		this.#stopPoll?.();
+		this.#stopPoll = this.#pollNow = null;
 		this.#stopEffect?.();
 		this.#stopEffect = null;
 		this.room?.close();
@@ -201,34 +224,71 @@ class CallManager {
 	}
 
 	/**
-	 * Root layout: polls for incoming rings while visible, and ends the call when the tab goes away.
-	 * Returns the cleanup.
+	 * Root layout: polls for incoming rings while visible, ends the call when the tab goes away, and
+	 * runs the poke inbox (refetches on friends' pokes, even in background tabs). Returns the cleanup.
 	 */
 	watch(skip: () => boolean) {
 		const q = incomingCall();
-		const poll = async () => {
+		const poll = async (poked = false) => {
 			if (skip()) {
 				this.incoming = null;
+				this.#own = null;
 				if (this.friend) this.hangup(); // e.g. signed out mid-call
 				return;
 			}
-			if (document.visibilityState !== 'visible') return;
+			if (!poked && document.visibilityState !== 'visible') return;
 			try {
 				await q.refresh();
-				this.incoming = q.current ?? null;
+				this.incoming = q.current?.ring ?? null;
+				this.#own = q.current?.inbox ?? null; // signed out: null; rotated (unfriend): the new one
 			} catch {
-				// keep the last value through a network blip
+				return false; // network blip or 429: keep the last value, retry on the next tick
 			}
 		};
-		poll();
-		const timer = setInterval(poll, INCOMING_POLL_MS);
+		poll(true); // also gets my inbox topic, so even in a background tab
+		const stopPoll = pollEvery(poll, INCOMING_POLL_MS, INCOMING_POLL_SLOW_MS);
 		const onVisible = () => void poll();
+		// Listen only while signed in (incomingCall gave my topic) and calls are on for this page.
+		const stopListen = $effect.root(() => {
+			$effect(() => inbox.listen(skip() ? null : this.#own));
+			return () => inbox.listen(null);
+		});
+		const refreshFriends = () => {
+			if (FRIEND_ROUTES.includes(page.route.id ?? ''))
+				friends()
+					.refresh()
+					.catch(() => {});
+		};
+		// Visible only: fetching a thread marks it read (the friend would see "Seen" too early).
+		const refreshThread = () => {
+			if (
+				page.route.id === '/dm/[username]' &&
+				page.params.username &&
+				document.visibilityState === 'visible'
+			)
+				dmThread(page.params.username)
+					.refresh()
+					.catch(() => {});
+		};
+		// Only what a call change can affect, so poke spam can't use up the callq limit.
+		const offCall = inbox.on('call', () => {
+			if (this.friend) return this.#pollNow?.();
+			void poll(true);
+			refreshThread(); // DM page's call banner (dmThread isn't on the callq limit)
+		});
+		const offDm = inbox.on('dm', () => {
+			refreshThread();
+			refreshFriends();
+		});
 		// Closing the tab (or going into the back/forward cache) ends the call; endCall is best effort.
 		const onHide = () => void this.hangup();
 		document.addEventListener('visibilitychange', onVisible);
 		addEventListener('pagehide', onHide);
 		return () => {
-			clearInterval(timer);
+			stopPoll();
+			stopListen();
+			offCall();
+			offDm();
 			document.removeEventListener('visibilitychange', onVisible);
 			removeEventListener('pagehide', onHide);
 		};

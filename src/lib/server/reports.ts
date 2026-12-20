@@ -1,5 +1,5 @@
 import type { ObjectId } from 'mongodb';
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 
 export const REASONS = ['spam', 'harassment', 'impersonation', 'inappropriate', 'other'] as const;
 
@@ -19,6 +19,4 @@ export const reports = db.collection<{
 	messageDeleted?: boolean;
 }>('reports');
 
-reports
-	.createIndex({ status: 1, createdAt: -1 })
-	.catch((err) => console.error('Failed to create reports index:', err));
+ensureIndexes(reports, [{ key: { status: 1, createdAt: -1 } }]);

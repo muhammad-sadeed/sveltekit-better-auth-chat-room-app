@@ -34,6 +34,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
 - `src/lib/calls.remote.ts` + `src/lib/chat/call.svelte.ts` (singleton) + `src/lib/server/{call-code,ice}.ts` — 1:1 friend voice calls (ringing in Mongo `calls`, audio over trystero)
 - `src/lib/server/email.ts` (Resend over fetch; dev without `RESEND_API_KEY` logs the code), `pending-verify.ts` (binds a code to the signing-up browser)
+- `src/lib/chat/inbox.svelte.ts` + `inbox-pure.ts` + `src/lib/server/inbox{,-db}.ts` — content-free "pokes" over Nostr relays telling a user's tabs to refetch (calls, DMs, Seen)
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
@@ -62,10 +63,19 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Emails are verified (6-digit code via Resend), but display names are still self-chosen, so a "verified" name in rooms means "this account", not "this person".
 - Sign-up is padded to 2s so new vs existing emails look the same unless Resend is slower than that. An unverified squatter account blocks the real owner's Google sign-in (better-auth refuses to link to an unverified local account) until an admin deletes it. Remote functions trust the page gate for username/verification (only legacy sessions can be unverified).
 - Password reset: anyone can send up to 30 reset emails/h to an address (60s apart per IP); once used up, the owner can't request a new link for up to an hour (links already sent still work). Email timing is hidden only while the work finishes within the 2s pad (cold start / slow Resend can exceed it); rate-limited 429s return unpadded (limit keys don't depend on the account existing).
-- Signaling uses trystero's default public Nostr relays (no SLA). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
+- Signaling and pokes use public Nostr relays (`RELAYS` in `src/lib/chat/inbox-pure.ts`, no SLA; probed 2026-12-20, re-probe if connects get slow). Relays see a per-user inbox topic + poke timing (no content, no user ids). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-20 — instant calls/DMs (Nostr pokes), relays, cold start + speed (Claude, via 4 agents)
+
+- **Pokes**: each user listens on an ephemeral-kind Nostr subscription for topic `HMAC(secret, 'inbox:'+userId+':'+profiles.inboxSeed)`. Friend-gated mutations (startCall/acceptCall/endCall/sendDm, and dmThread when it advanced the read marker) return the friend's topic; the client publishes a content-free `{k:'call'|'dm'}` event (trystero's `createEvent`, throwaway key). Receivers only refetch authoritative queries (coalesced 2s/kind), so forged pokes can only cause refetches. Own topic comes from `incomingCall()` (re-listens on rotation); `removeFriend` rotates both seeds. Delivery check: self `ping` every 60s, no echo in 5s → treated as disconnected. Polls slow while connected (incomingCall 15s, callState 10s, DM thread 10s), fast otherwise; a failed/429 poll retries on the next fast tick. callq limit 120 → 300/min. Hidden tabs don't refresh the open thread (would mark read early).
+- Latency (E2E, memory DB): ring 0.3s (was ~2.8s), accept/decline 0.3s, DM to open thread 0.3s (1.3s), sidebar preview 0.3s (5.3s), Seen 0.8s.
+- **Relays**: rooms/calls/inbox use `RELAYS` (damus, nos.lol, primal, nostr.mom, snort + `relay.layer.systems`, the one overlap with old clients' trystero default pick — remove once everyone reloaded). ~10 default relays were dead. A spam test got this dev machine's IP publish-banned on damus.
+- **Speed**: Mongo `maxIdleTimeMS` 60s; `vercel.json` `fluid: true`; `ensureIndexes()` (one `createIndexes` per collection, queued) instead of ~16 parallel createIndex at import (cold-start requests queued behind them); signed-out `/` redirects in `+page.server.ts`; `/login` HTML edge-cached 15s (+60s SWR) via `Vercel-CDN-Cache-Control` only for cookie-less/session-less GETs — **no per-user data may be added to /login or root layout load**; DM first paint shows server-rendered messages (inline scroll script, SSR only): 932 → 364 ms; call bar + sidebar lazy-loaded (−3–9 KB gzip per route).
+- Verified: review (topic rotation, poke spam vs limits, Seen across DM switches, silent relays — fixed) + E2E. Not measured: cold starts on real Atlas.
+- Known: pop-outs don't poke/listen (fast polls); my own other tabs get no pokes for my sends; a relay can link poke timing to a per-user topic; hidden tabs pick up a rotated topic when visible.
 
 ### 2026-12-20 — friends sidebar, friend voice calls, speed, sign-out fix (Claude, via 5 agents)
 

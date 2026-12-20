@@ -18,6 +18,7 @@ import {
 	trimConversation
 } from '#lib/server/social.ts';
 import { username } from '#lib/server/social-pure.ts';
+import { rotateInboxes, topicOf } from '#lib/server/inbox-db.ts';
 
 const MAX_DM = 4000;
 /** Caps what one user can accumulate, so request spam can't bloat their friends list. */
@@ -237,11 +238,13 @@ export const removeFriend = command(username, async (name) => {
 	const other = await idOf(name);
 	if (!other) error(404, 'Not found');
 	const conv = pairKey(user.id, other);
-	await Promise.all([
+	const [gone] = await Promise.all([
 		friendships.deleteOne({ _id: conv }),
 		dms.deleteMany({ conv }),
 		calls.deleteOne({ _id: conv })
 	]);
+	// The ex-friend may have kept my inbox topic (and I theirs): new ones for both.
+	if (gone.deletedCount) await rotateInboxes(user.id, other);
 	friends().refresh();
 });
 
@@ -259,14 +262,20 @@ export const dmThread = query(username, async (name) => {
 	const lastSeen = theirProfile?.lastSeen?.getTime() ?? null;
 	// Viewing the thread marks it read. Conditional, so the 3s poll only writes when something new arrived.
 	const newest = docs.find((m) => m.from === other)?.ts;
-	if (newest)
-		await friendships.updateOne(
-			{
-				_id: conv,
-				$or: [{ [`read.${user.id}`]: { $exists: false } }, { [`read.${user.id}`]: { $lt: newest } }]
-			},
-			{ $set: { [`read.${user.id}`]: newest } }
-		);
+	const advanced =
+		!!newest &&
+		(
+			await friendships.updateOne(
+				{
+					_id: conv,
+					$or: [
+						{ [`read.${user.id}`]: { $exists: false } },
+						{ [`read.${user.id}`]: { $lt: newest } }
+					]
+				},
+				{ $set: { [`read.${user.id}`]: newest } }
+			)
+		).modifiedCount > 0;
 	return {
 		friend: {
 			username: name,
@@ -275,6 +284,11 @@ export const dmThread = query(username, async (name) => {
 			online: !!lastSeen && Date.now() - lastSeen < ONLINE_MS,
 			lastSeen
 		},
+		/**
+		 * This fetch marked new messages read: the client pokes the friend (their "Seen" updates now).
+		 * Only when something advanced, so two open threads can't poke each other back and forth.
+		 */
+		readPoke: advanced ? { inbox: await topicOf(other), at: newest!.getTime() } : null,
 		/** My messages at or before this time have been seen by the friend (read receipts). */
 		seenUpTo: pair?.read?.[other]?.getTime() ?? 0,
 		/** A live call between us; `incoming` = they're ringing me and nobody answered yet. */
@@ -305,6 +319,8 @@ export const sendDm = command(
 		}
 		await trimConversation(conv);
 		dmThread(name).refresh();
+		// The friend's poke inbox, so the client can tell their tabs right away.
+		return { inbox: await topicOf(other) };
 	}
 );
 

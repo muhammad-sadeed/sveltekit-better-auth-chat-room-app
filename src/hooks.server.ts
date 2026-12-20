@@ -37,6 +37,20 @@ export async function handle({ event, resolve }) {
 	// Routes may ask for stricter (e.g. /api/handoff: no-referrer).
 	if (!response.headers.has('Referrer-Policy'))
 		response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	// /login's HTML has no user data (only the site banner), so Vercel's CDN may serve it from the
+	// visitor's edge region. Only signed-out renders without cookies set are stored; the banner lags
+	// up to 15 s (+ one stale view in the next minute while it refreshes). Browsers don't see this header.
+	if (
+		event.request.method === 'GET' &&
+		event.url.pathname === '/login' &&
+		!event.url.search &&
+		!event.isDataRequest &&
+		!event.isRemoteRequest &&
+		!event.locals.session &&
+		response.status === 200 &&
+		!response.headers.has('set-cookie')
+	)
+		response.headers.set('Vercel-CDN-Cache-Control', 'max-age=15, stale-while-revalidate=60');
 	return response;
 }
 

@@ -12,9 +12,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { isAndroidApp } from '#lib/android.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-	import FriendsSidebar from '#lib/components/friends-sidebar.svelte';
 	import { heartbeat } from '#lib/social.remote.ts';
-	import CallBar from '#lib/components/call-bar.svelte';
 	import { call } from '#lib/chat/call.svelte.ts';
 
 	let { data, children }: LayoutProps = $props();
@@ -110,8 +108,11 @@
 <Toaster position="bottom-right" />
 <DesktopUpdate />
 <div class={sidebar ? 'md:flex md:h-dvh md:flex-col' : 'contents'}>
-	{#if !callsOff}
-		<CallBar />
+	<!-- Loaded on first call or ring: most page views never need the call bar's code. -->
+	{#if !callsOff && (call.friend || call.incoming)}
+		{#await import('#lib/components/call-bar.svelte') then { default: CallBar }}
+			<CallBar />
+		{/await}
 	{/if}
 	{#if banner}
 		<div
@@ -138,9 +139,7 @@
 	{#if sidebar}
 		<div class="md:flex md:min-h-0 md:flex-1">
 			<aside class="hidden w-75 shrink-0 border-r bg-card md:block">
-				{#if desktop.current}
-					<FriendsSidebar />
-				{:else}
+				{#snippet sidebarSkeleton()}
 					<h2 class="px-4 pt-4 pb-2 text-lg font-semibold tracking-tight">Chats</h2>
 					{#each [0, 1, 2, 3] as i (i)}
 						<div class="flex items-center gap-3 px-4 py-2.5">
@@ -151,6 +150,16 @@
 							</div>
 						</div>
 					{/each}
+				{/snippet}
+				<!-- The list's code loads only on desktop (mobile never shows it). -->
+				{#if desktop.current}
+					{#await import('#lib/components/friends-sidebar.svelte')}
+						{@render sidebarSkeleton()}
+					{:then { default: FriendsSidebar }}
+						<FriendsSidebar />
+					{/await}
+				{:else}
+					{@render sidebarSkeleton()}
 				{/if}
 			</aside>
 			<div class="min-w-0 md:flex-1 md:overflow-y-auto">{@render children()}</div>
