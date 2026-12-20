@@ -56,6 +56,7 @@ describe('docJson', () => {
 		expect(o.token).toBe('[redacted]');
 		expect(o.nested).toEqual({ idToken: '[redacted]', ok: 1 });
 		expect(o.list[0].name).toBe('n');
+		expect(JSON.parse(docJson({ identifier: 'reset-password:tok' })).identifier).toBe('[redacted]');
 	});
 	test('dates, buffers, binary', () => {
 		const o = JSON.parse(

@@ -7,7 +7,7 @@ import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
 import { db } from './mongo.ts';
 import { sendEmail } from './email.ts';
-import { codeEmail } from './email-pure.ts';
+import { codeEmail, resetEmail } from './email-pure.ts';
 import {
 	BETTER_AUTH_URL,
 	BETTER_AUTH_SECRET,
@@ -21,7 +21,10 @@ const HTTP_BLOCKED = [
 	'/email-otp/',
 	'/forget-password/email-otp',
 	'/send-verification-email',
-	'/verify-email'
+	'/verify-email',
+	// Reset goes only through requestReset/resetPassword (limits, timing pad, our /reset page).
+	'/request-password-reset',
+	'/reset-password'
 ];
 
 export const auth = betterAuth({
@@ -34,7 +37,16 @@ export const auth = betterAuth({
 			clientSecret: GOOGLE_CLIENT_SECRET as string
 		}
 	},
-	emailAndPassword: { enabled: true, requireEmailVerification: true },
+	emailAndPassword: {
+		enabled: true,
+		requireEmailVerification: true,
+		// Recovery after a compromise: a reset signs every other device out.
+		revokeSessionsOnPasswordReset: true,
+		// Link, not a code: a 1-hour random token per request can't be guessed, and a stranger's
+		// request doesn't invalidate yours. Points at our /reset page, not better-auth's GET callback.
+		sendResetPassword: async ({ user, token }) =>
+			sendEmail({ to: user.email, ...resetEmail(BETTER_AUTH_URL as string, token) })
+	},
 	emailVerification: { sendOnSignIn: true, autoSignInAfterVerification: true },
 	plugins: [
 		bearer(),

@@ -59,11 +59,22 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - History relayed to late joiners carries names as reported by the relaying (verified) peer; per-message signatures would close this. Marked "· earlier" in UI.
 - History only exists while at least one peer stays in the room (nothing stored server-side, by design).
 - Emails are verified (6-digit code via Resend), but display names are still self-chosen, so a "verified" name in rooms means "this account", not "this person".
-- Sign-up response time differs for new vs existing emails (we await the Resend call), so emails are enumerable by timing. An unverified squatter account blocks the real owner's Google sign-in (better-auth refuses to link to an unverified local account) until an admin deletes it. Remote functions trust the page gate for username/verification (only legacy sessions can be unverified).
+- Sign-up is padded to 2s so new vs existing emails look the same unless Resend is slower than that. An unverified squatter account blocks the real owner's Google sign-in (better-auth refuses to link to an unverified local account) until an admin deletes it. Remote functions trust the page gate for username/verification (only legacy sessions can be unverified).
+- Password reset: anyone can send up to 30 reset emails/h to an address (60s apart per IP); once used up, the owner can't request a new link for up to an hour (links already sent still work). Email timing is hidden only while the work finishes within the 2s pad (cold start / slow Resend can exceed it); rate-limited 429s return unpadded (limit keys don't depend on the account existing).
 - Signaling uses trystero's default public Nostr relays (no SLA). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-20 — forgot password by email link (Claude, via 4 agents)
+
+- `/forgot` (linked from login): email → `requestReset` (always `{ok}`, padded to 2s so timing doesn't reveal accounts) → better-auth `requestPasswordReset` mails a link to our `/reset?token=` page (`sendResetPassword`, `resetEmail()` builds the URL from the origin + a URL-safe token). `/reset` → new password → `resetPassword` → signed in. `revokeSessionsOnPasswordReset`: every other device signed out. Unverified accounts become verified (the link proves the inbox); Google-only accounts get a password. `/forgot`, `/reset` stay up in maintenance; `/reset` sends no referrer.
+- Link, not a 6-digit code (first version used emailOTP codes): a code is per email, so a stranger could burn yours with 5 wrong guesses and a per-email guess cap became a lockout. Each request gets its own 24-char token (1h, single use); a stranger's request doesn't invalidate yours.
+- Limits: request 60s cooldown per IP+email (new sliding `cooldown()` in `ratelimit.ts`, also used by the verify page's resend — fixed windows let two through across a minute boundary), 10/h per IP, 30/h per email (mail bombing); reset submits 30/10min per IP. Better-auth's HTTP `/request-password-reset`, `/reset-password` and `/email-otp/*` blocked (`HTTP_BLOCKED`).
+- Sign-up and the verify page's resend also padded (same email-timing gap); pad is 2s.
+- A successful reset deletes the user's other `reset-password:*` links (an older link requested by someone with inbox access could otherwise undo the recovery — found in E2E). `/reset` strips the token from the address bar; admin DB browser redacts `identifier` (verification ids hold live tokens); unverified legacy sessions can open `/forgot`, `/reset`; dev log prints the link.
+- Verified: 2 security reviews + E2E on a throwaway memory DB: reset → signed in, other sessions out, old password refused, link single-use, older links dead after a reset, garbage/expired/missing token messages, existing vs unknown email both ≈2.01s (request + resend), sliding cooldown across a minute boundary, unverified account + legacy unverified session reset, token stripped from URL, better-auth reset/OTP HTTP routes 404, 375px light/dark, no console errors. Not verified: real inbox delivery, Google-only account reset.
+- Seen, not fixed: home Sign out logs `navigation aborted` / skipped ViewTransition (two navigations to /login).
 
 ### 2026-12-20 — admin: bulk users, sessions, rooms, moderation, log, database, site (Claude, via 5 agents)
 

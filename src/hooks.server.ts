@@ -67,7 +67,7 @@ async function gate(event: RequestEvent) {
 		return;
 	}
 	if (!user.emailVerified) {
-		if (on('/verify') || on('/login')) return;
+		if (on('/verify') || on('/login') || on('/forgot') || on('/reset')) return;
 		// No code was sent on this path (unlike sign-up/sign-in): `send=1` makes the page request one.
 		redirect(303, '/verify?send=1&email=' + encodeURIComponent(user.email));
 	}
@@ -86,8 +86,8 @@ const esc = (s: string) =>
 	);
 
 /**
- * Maintenance mode (set in /admin): non-admins get a 503. Pages: everything except /login and
- * /verify (admins sign in there). Remote functions: only for signed-in non-admins, except signOut
+ * Maintenance mode (set in /admin): non-admins get a 503. Pages: everything except /login,
+ * /verify, /forgot and /reset (admins sign in / recover there). Remote functions: only for signed-in non-admins, except signOut
  * (signed-out sign-in forms keep working). /api (auth callbacks) is untouched.
  */
 async function maintenance(event: RequestEvent): Promise<Response | undefined> {
@@ -103,7 +103,13 @@ async function maintenance(event: RequestEvent): Promise<Response | undefined> {
 		error(503, message);
 	}
 	if (event.route.id === null) return;
-	if (pathname === '/login' || pathname === '/verify') return;
+	if (
+		pathname === '/login' ||
+		pathname === '/verify' ||
+		pathname === '/forgot' ||
+		pathname === '/reset'
+	)
+		return;
 	if (event.isDataRequest) error(503, message);
 	return new Response(
 		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance · P2P Chat</title><style>:root{color-scheme:light dark}body{font:16px system-ui;display:flex;min-height:100dvh;align-items:center;justify-content:center;text-align:center;margin:0;padding:1rem}</style><main><h1>Maintenance</h1><p>${esc(message)}</p></main>`,

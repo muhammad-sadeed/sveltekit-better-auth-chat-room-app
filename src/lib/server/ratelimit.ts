@@ -24,3 +24,20 @@ export async function overLimit(key: string, max: number, windowSec: number) {
 export async function rateLimit(key: string, max: number, windowSec: number) {
 	if (await overLimit(key, max, windowSec)) error(429, TOO_MANY);
 }
+
+/** Sliding cooldown: claims `key` and returns true unless it was claimed in the last `sec` seconds. */
+export async function cooldown(key: string, sec: number) {
+	const now = new Date();
+	try {
+		// A live claim doesn't match the filter, so the upsert's insert hits the duplicate _id.
+		await hits.updateOne(
+			{ _id: `cd:${key}`, expiresAt: { $lte: now } },
+			{ $set: { count: 1, expiresAt: new Date(now.getTime() + sec * 1000) } },
+			{ upsert: true }
+		);
+		return true;
+	} catch (e) {
+		if ((e as { code?: number }).code === 11000) return false;
+		throw e;
+	}
+}
