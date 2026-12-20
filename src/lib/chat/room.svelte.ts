@@ -12,13 +12,15 @@ import {
 	newId,
 	parseHistoryItem,
 	parseImageMeta,
+	parseVoice,
 	sniffImage,
 	verifyTicket,
 	type ChatMessage,
 	type Ticket,
 	type WireChat,
 	type WireHistoryItem,
-	type WireImageMeta
+	type WireImageMeta,
+	type WireVoice
 } from './protocol.ts';
 import { prepareImage } from './image.ts';
 
@@ -40,6 +42,11 @@ const blobUrl = (bytes: Uint8Array, type: string) =>
 export class Room {
 	messages = $state<ChatMessage[]>([]);
 	peers = $state<Record<string, Peer>>({});
+	/** Voice chat (audio only). Voice ends on navigation or pop-out (a new Room starts without it) and on close(). */
+	inVoice = $state(false);
+	muted = $state(false);
+	/** Peers that announced voice -> their muted flag. Presence in the map means "in voice". */
+	voices = $state<Record<string, boolean>>({});
 
 	#room;
 	#code: string;
@@ -57,6 +64,19 @@ export class Room {
 	#historyGate = makeRateGate(3, 60_000);
 	#imageGate = makeRateGate(10, 60_000);
 	#sendImageBytes: (b: Uint8Array, meta: WireImageMeta) => Promise<unknown>;
+	#sendVoice: (v: WireVoice, peerId: string) => void;
+	#closed = false;
+	#joining = false;
+	// Peers we've added our mic stream to (verified and in voice only). Not rendered.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#fed = new Set<string>();
+	#voiceGate = makeRateGate(10, 10_000);
+	#local: MediaStream | null = null;
+	// Incoming streams are held until the peer is verified and we're in voice; then played. Not rendered.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#streams = new Map<string, MediaStream>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#audios = new Map<string, HTMLAudioElement>();
 
 	constructor(opts: {
 		code: string;
@@ -88,6 +108,10 @@ export class Room {
 			onReceive: ({ byteLength, peerId }) =>
 				byteLength <= MAX_IMAGE_BYTES && this.#imageGate(peerId)
 		});
+		const voice = this.#room.makeAction<WireVoice>('voice');
+		this.#sendVoice = (v, peerId) => {
+			voice.send(v, { target: peerId }).catch(() => {});
+		};
 		this.#sendChat = chat.send;
 		this.#sendImageBytes = (b, meta) => image.send(b, { metadata: meta });
 
@@ -110,7 +134,45 @@ export class Room {
 
 		this.#room.onPeerLeave = (peerId) => {
 			delete this.peers[peerId];
+			delete this.voices[peerId];
 			this.#verifying.delete(peerId);
+			this.#streams.delete(peerId);
+			this.#fed.delete(peerId);
+			this.#syncAudio(peerId);
+		};
+
+		voice.onMessage = (msg, { peerId }) => {
+			const v = parseVoice(msg);
+			if (!v) return;
+			// "Off" always applies (it only stops audio); "on" is rate-gated.
+			if (!v.on) {
+				delete this.voices[peerId];
+				this.#streams.delete(peerId);
+				this.#unfeed(peerId);
+			} else {
+				if (!this.#voiceGate(peerId)) return;
+				this.voices[peerId] = v.muted;
+				this.#feed(peerId);
+			}
+			this.#syncAudio(peerId);
+		};
+
+		this.#room.onPeerStream = (stream, peerId) => {
+			// Video is never played; keep only the audio tracks.
+			const audio = stream.getAudioTracks();
+			if (!audio.length) return;
+			const held = new MediaStream(audio);
+			this.#streams.set(peerId, held);
+			// Drop it when the remote track ends or is removed, so a dead stream isn't kept or replayed.
+			const drop = () => {
+				if (held.getAudioTracks().some((t) => t.readyState === 'live')) return;
+				if (this.#streams.get(peerId) !== held) return;
+				this.#streams.delete(peerId);
+				this.#syncAudio(peerId);
+			};
+			for (const t of audio) t.addEventListener('ended', drop);
+			held.addEventListener('removetrack', drop);
+			this.#syncAudio(peerId);
 		};
 
 		hello.onMessage = async ({ ticket }, { peerId }) => {
@@ -122,6 +184,8 @@ export class Room {
 			const peer = await pending;
 			if (this.#verifying.get(peerId) !== pending) return; // left while we were verifying
 			this.peers[peerId] = peer;
+			if (peer.verified && this.#local) this.#sendVoice({ on: true, muted: this.muted }, peerId);
+			this.#feed(peerId);
 			// Fill in names on messages that arrived before the hello.
 			for (const m of this.messages)
 				if (m.from === peerId && m.name === PENDING) m.name = peer.name;
@@ -181,6 +245,119 @@ export class Room {
 					.map((h) => ({ ...h, key: newId(), from: '', mine: false, relayed: true }))
 			);
 		};
+	}
+
+	/** Verified peers in voice, as `{ name, muted }` (unverified peers are never listed or played). */
+	get voiceList() {
+		return Object.entries(this.voices)
+			.filter(([id]) => this.peers[id]?.verified)
+			.map(([id, muted]) => ({ name: this.peers[id].name, muted }));
+	}
+
+	/** My voice state goes to verified peers only. */
+	#announce(v: WireVoice) {
+		for (const [id, p] of Object.entries(this.peers)) if (p.verified) this.#sendVoice(v, id);
+	}
+
+	/** Sends my mic only to a peer that is verified and has announced voice. */
+	#feed(peerId: string) {
+		if (!this.#local || this.#fed.has(peerId)) return;
+		if (!this.peers[peerId]?.verified || !(peerId in this.voices)) return;
+		this.#fed.add(peerId);
+		this.#room.addStream(this.#local, { target: peerId }).forEach((p) => p.catch(() => {}));
+	}
+
+	#unfeed(peerId: string) {
+		if (!this.#fed.delete(peerId) || !this.#local) return;
+		try {
+			this.#room.removeStream(this.#local, { target: peerId });
+		} catch {
+			// peer already gone
+		}
+	}
+
+	/** Plays a peer's stream only if we're in voice and their ticket verified; otherwise tears it down. */
+	#syncAudio(peerId: string) {
+		const stream = this.#streams.get(peerId);
+		const ok = this.inVoice && this.peers[peerId]?.verified && peerId in this.voices && stream;
+		const el = this.#audios.get(peerId);
+		if (!ok) {
+			if (el) {
+				el.pause();
+				el.srcObject = null;
+				this.#audios.delete(peerId);
+			}
+			return;
+		}
+		if (el?.srcObject === stream) return;
+		const audio = el ?? new Audio();
+		audio.autoplay = true;
+		audio.srcObject = stream;
+		this.#audios.set(peerId, audio);
+		audio.play().catch(() => {});
+	}
+
+	/** Asks for the mic and starts sending audio. Throws an Error with a user-facing message. */
+	async joinVoice() {
+		if (this.inVoice || this.#joining || this.#closed) return;
+		if (!navigator.mediaDevices?.getUserMedia)
+			throw new Error('Voice needs a microphone and a secure (https) connection.');
+		let stream: MediaStream;
+		this.#joining = true;
+		try {
+			stream = await navigator.mediaDevices.getUserMedia({
+				audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+				video: false
+			});
+		} catch (err) {
+			const name = err instanceof DOMException ? err.name : '';
+			throw new Error(
+				name === 'NotAllowedError' || name === 'SecurityError'
+					? 'Microphone access was denied.'
+					: name === 'NotFoundError' || name === 'OverconstrainedError'
+						? 'No microphone found.'
+						: "Couldn't start the microphone.",
+				{ cause: err }
+			);
+		} finally {
+			this.#joining = false;
+		}
+		if (this.#closed || this.inVoice) {
+			for (const t of stream.getTracks()) t.stop();
+			return;
+		}
+		this.#local = stream;
+		this.muted = false;
+		this.inVoice = true;
+		this.#announce({ on: true, muted: false });
+		for (const id of Object.keys(this.voices)) this.#feed(id);
+		for (const id of this.#streams.keys()) this.#syncAudio(id);
+	}
+
+	toggleMute() {
+		if (!this.#local) return;
+		this.muted = !this.muted;
+		for (const t of this.#local.getAudioTracks()) t.enabled = !this.muted;
+		this.#announce({ on: true, muted: this.muted });
+	}
+
+	leaveVoice() {
+		const stream = this.#local;
+		if (!stream) return;
+		this.#local = null;
+		this.inVoice = false;
+		this.muted = false;
+		for (const id of [...this.#fed]) {
+			try {
+				this.#room.removeStream(stream, { target: id });
+			} catch {
+				// peer already gone
+			}
+		}
+		this.#fed.clear();
+		for (const t of stream.getTracks()) t.stop();
+		this.#announce({ on: false, muted: false });
+		for (const id of [...this.#audios.keys()]) this.#syncAudio(id);
 	}
 
 	get peerCount() {
@@ -285,6 +462,13 @@ export class Room {
 	}
 
 	close() {
+		this.#closed = true;
+		this.#fed.clear();
+		for (const t of this.#local?.getTracks() ?? []) t.stop();
+		this.#local = null;
+		this.inVoice = false;
+		this.#streams.clear();
+		for (const id of [...this.#audios.keys()]) this.#syncAudio(id);
 		for (const m of this.messages) if (m.image) URL.revokeObjectURL(m.image.url);
 		return this.#room.leave();
 	}

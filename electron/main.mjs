@@ -351,14 +351,34 @@ if (!app.requestSingleInstanceLock()) {
 
 	app.whenReady().then(() => {
 		setupAutoUpdates();
-		// Chat uses data channels only: no camera/mic/location/notifications. Clipboard write is for "Copy code".
-		const allowed = (/** @type {string} */ perm, /** @type {string} */ origin) =>
-			perm === 'clipboard-sanitized-write' && originOf(origin) === APP_ORIGIN;
+		// Denied: camera/location/notifications. Allowed on the app origin only: clipboard write ("Copy code")
+		// and microphone for voice chat ('media' asking for audio and never video).
+		const allowed = (
+			/** @type {string} */ perm,
+			/** @type {string} */ origin,
+			/** @type {string[] | undefined} */ mediaTypes
+		) => {
+			if (originOf(origin) !== APP_ORIGIN) return false;
+			if (perm === 'clipboard-sanitized-write') return true;
+			// The check handler passes no mediaTypes (optional), so it only reports mic as granted.
+			return (
+				perm === 'media' &&
+				(!mediaTypes || (mediaTypes.includes('audio') && !mediaTypes.includes('video')))
+			);
+		};
 		// requestingUrl is the frame asking (an iframe must not inherit the top page's grant).
 		session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) =>
-			cb(allowed(perm, details.requestingUrl))
+			cb(
+				allowed(
+					perm,
+					details.requestingUrl,
+					'mediaTypes' in details ? (details.mediaTypes ?? []) : undefined
+				)
+			)
 		);
-		session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => allowed(perm, origin));
+		session.defaultSession.setPermissionCheckHandler((_wc, perm, origin, details) =>
+			allowed(perm, origin, details.mediaType ? [details.mediaType] : undefined)
+		);
 		createWindow(isDev ? DEV_URL : PROD_URL);
 		if (win) keepPinned(win);
 	});

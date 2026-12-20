@@ -82,6 +82,14 @@ export function makeRateGate(max: number, windowMs: number) {
 	};
 }
 
+/** Voice announcement from a peer: booleans only, anything else is dropped. */
+export type WireVoice = { on: boolean; muted: boolean };
+export function parseVoice(v: unknown): WireVoice | null {
+	const o = (v ?? {}) as { on?: unknown; muted?: unknown };
+	if (typeof o.on !== 'boolean' || typeof o.muted !== 'boolean') return null;
+	return { on: o.on, muted: o.muted };
+}
+
 /** Clamp peer clocks: never in the future, never before the epoch. */
 export function cleanTs(v: unknown, now = Date.now()): number {
 	const n = Number(v);

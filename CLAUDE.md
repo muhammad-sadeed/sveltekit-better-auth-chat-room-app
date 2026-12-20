@@ -66,6 +66,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — voice chat in rooms (Claude, via 3 agents)
+
+- Opt-in voice in rooms, browser-to-browser (trystero `addStream`/`onPeerStream`, audio only, echo cancellation/noise suppression). Header: Join voice → Mute / Leave voice; strip shows "N in voice" with per-person mic/muted icon. `voice` action `{on, muted}` (`parseVoice` in `protocol.ts`, booleans only; "on" rate-gated, "off" always applied).
+- Privacy: my mic goes only to peers that are ticket-verified AND announced voice (`#feed`/`#unfeed`, `removeStream` per target); announcements only to verified peers. I hear others only while in voice myself, and only verified peers that announced. Streams arriving before verification are held, played once verified; dead streams dropped.
+- Join race: `#joining` + `#closed` — mic opened after the room closed is stopped. Voice ends on navigation/pop-out; controls hidden in `?overlay=1` (Electron pop-out, Android bubble).
+- Electron: `media` permission allowed only from the app origin and only audio (video/screen still denied). Needs a desktop release to reach installed apps.
+- Verified: security review + E2E (3 users, fake mic, memory DB): audio both ways (inbound bytes), non-voice peer receives 0 bytes, late joiner before/after verification, mute, leave stops sending, rapid join/leave → one mic track, navigate away mid-permission → mic stopped, mic failure toast, 1280/375 light/dark. Not verified: real Electron/Windows mic, Android, the "denied" message wording (headless gives a generic error).
+- Known: a peer whose tab is closed abruptly stays listed in voice until trystero notices the disconnect (also true for "N here"). No speaking indicator, no voice in DMs. TURN creds expire after 24h (as for text).
+
 ### 2026-12-20 — fix: nav logo vertical alignment (Claude)
 
 - Home nav logo sat in an inline `<a>`, so it aligned to the text baseline and rode ~6px high. Now a 36px flex box like the icon buttons (same edge gap on both sides); `Logo` svg is `block shrink-0`. Measured: logo, avatar and icon centers within 0.5px of the nav center (1280/375, light/dark).
