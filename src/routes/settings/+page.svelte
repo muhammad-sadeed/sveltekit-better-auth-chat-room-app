@@ -113,7 +113,7 @@
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Profile picture</Card.Title>
-				<Card.Description>Cropped to a square. Friends see it next to your name.</Card.Description>
+				<Card.Description>Friends see it next to your name</Card.Description>
 			</Card.Header>
 			<Card.Content class="flex flex-col gap-3">
 				<div class="flex items-center gap-4">
@@ -221,12 +221,19 @@
 			{/if}
 		</Card.Root>
 
-		<div class="flex flex-col gap-1 px-1 text-sm">
-			<span class="text-muted-foreground">Name</span>
-			<span class="text-muted-foreground/80">{me.name}</span>
-			<span class="mt-2 text-muted-foreground">Email</span>
-			<span class="text-muted-foreground/80">{me.email}</span>
-		</div>
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>Account</Card.Title>
+			</Card.Header>
+			<Card.Content>
+				<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+					<dt class="text-muted-foreground">Name</dt>
+					<dd class="truncate">{me.name}</dd>
+					<dt class="text-muted-foreground">Email</dt>
+					<dd class="truncate">{me.email}</dd>
+				</dl>
+			</Card.Content>
+		</Card.Root>
 
 		<Card.Root>
 			<form
@@ -246,7 +253,7 @@
 			>
 				<Card.Header>
 					<Card.Title>Report a problem</Card.Title>
-					<Card.Description>Found a bug or have feedback? Tell us what happened.</Card.Description>
+					<Card.Description>Found a bug or have feedback? Tell us what happened</Card.Description>
 				</Card.Header>
 				<Card.Content class="grid gap-2">
 					<Label for="bug-details">Details</Label>

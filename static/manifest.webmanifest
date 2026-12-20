@@ -1,6 +1,7 @@
 {
 	"name": "P2P Chat",
 	"short_name": "P2P Chat",
+	"description": "Private chat rooms, browser to browser. Friends and direct messages.",
 	"id": "/",
 	"start_url": "/?source=twa",
 	"scope": "/",

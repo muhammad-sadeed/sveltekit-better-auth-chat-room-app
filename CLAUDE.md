@@ -66,6 +66,18 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — SEO + link previews (Claude, via 1 agent)
+
+- Only `/login` is public, so: root layout sets description, Open Graph + Twitter tags (absolute `og:url`/`og:image` from `page.url.origin`), canonical on `/login`, `noindex` everywhere else (rooms, DMs, friends, settings, reset/verify, admin). `/login` title + `WebApplication` JSON-LD (static string via `{@html}`, lint-disabled on that line); home gets a `<title>`.
+- `static/og.png` 1200×630 (backdrop pattern + sample room chat; regenerate if the brand changes). `robots.txt` and `sitemap.xml` are routes using the request origin (Disallow private paths, sitemap lists `/login`). `theme-color` light/dark, manifest description.
+- Verified on dev (memory DB): tags on /login, noindex + no canonical on signed-in pages incl. after client navigation, sitemap/robots/og.png served, no console errors.
+
+### 2026-12-20 — cleanup + design polish (Claude, unslop pass, via 2 agents)
+
+- Removed `src/lib/actions/fallingLeaves.ts`, its home-page use and the `falling-leaves` dependency. Sign-up "Username" field relabelled "Name" (it's the display name; @username comes on /welcome).
+- Polish (audit: little slop; kept palette, Inter, pill controls, login ASCII panel): login titles "Sign in" / "Create an account" instead of "Welcome back"; Create-room card shows what a code looks like (`PFA94 79MJ6` mono chip) instead of an empty band; unread friend row solid (`bg-card`, backdrop showed through `bg-primary/5`); Settings Name/Email in an "Account" card; card shadow `shadow-md` → `shadow-xs` (generated `ui/card`); DM/room bubbles get a tail corner (`rounded-br-md` mine / `rounded-bl-md` theirs, the chat-bubble signature); no trailing periods on short descriptions.
+- Checked by before/after screenshots (memory DB, 2 users), light/dark, 1280/375.
+
 ### 2026-12-20 — sign-up: confirm password (Claude, via 1 agent)
 
 - Sign-up tab gets Confirm password (same as /reset): live mismatch hint + Create account disabled; `signUp` refuses a mismatch server-side and strips `confirm` before `signUpEmail` (else better-auth could store it on the user). E2E: client state + Enter blocked, full sign-up (no `confirm` in user/account docs), mismatch via requestSubmit and no-JS POST refused (no user, no email), login tab unaffected, 375px light/dark.

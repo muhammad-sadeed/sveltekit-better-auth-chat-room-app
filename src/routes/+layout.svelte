@@ -14,6 +14,10 @@
 
 	let { data, children }: LayoutProps = $props();
 
+	const SEO_DESCRIPTION =
+		'Create a private chat room, share its code, and talk browser to browser over WebRTC. Add friends by username and send direct messages.';
+	const PUBLIC_PATHS = ['/login'];
+
 	// Site banner: dismissible per browser session, keyed by its text. Never on pop-out overlays.
 	let dismissed = $state('');
 	onMount(() => (dismissed = sessionStorage.getItem('banner-dismissed') ?? ''));
@@ -65,6 +69,23 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
+	<meta name="description" content={SEO_DESCRIPTION} />
+	<meta property="og:site_name" content="P2P Chat" />
+	<meta property="og:type" content="website" />
+	<meta property="og:title" content="P2P Chat · Private chat rooms, browser to browser" />
+	<meta property="og:description" content={SEO_DESCRIPTION} />
+	<meta property="og:url" content={page.url.origin + page.url.pathname} />
+	<meta property="og:image" content={page.url.origin + '/og.png'} />
+	<meta property="og:image:width" content="1200" />
+	<meta property="og:image:height" content="630" />
+	<meta property="og:image:alt" content="P2P Chat: a room chat with a shareable code" />
+	<meta name="twitter:card" content="summary_large_image" />
+	{#if PUBLIC_PATHS.includes(page.url.pathname)}
+		<link rel="canonical" href={page.url.origin + page.url.pathname} />
+	{:else}
+		<!-- Signed-in / one-off pages (rooms, DMs, reset links) stay out of search results. -->
+		<meta name="robots" content="noindex" />
+	{/if}
 </svelte:head>
 
 <ModeWatcher />
