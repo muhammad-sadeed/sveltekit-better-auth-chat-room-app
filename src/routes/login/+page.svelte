@@ -1,4 +1,6 @@
 <script lang="ts">
+	// Signed-out /login HTML is edge-cached (Vercel-CDN-Cache-Control in hooks.server.ts) and served to
+	// everyone: never add per-user data to its loads (this page's or the root layout's).
 	import { onMount } from 'svelte';
 	import Logo from '#lib/components/logo.svelte';
 	import { resolve } from '$app/paths';

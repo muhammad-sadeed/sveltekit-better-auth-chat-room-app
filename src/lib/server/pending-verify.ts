@@ -1,15 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 
 // Binds an email code to the browser that proved the password (sign-up / sign-in). Without it, someone
 // who signs up first with another person's email keeps their password: when the real owner later
 // verifies that inbox, they'd verify the squatter's account. Re-signing up replaces the password
 // (latest wins) and this nonce, so a verify only succeeds from the browser of the latest sign-up.
 const pending = db.collection<{ _id: string; nonce: string; at: Date }>('pendingVerify');
-pending
-	.createIndex({ at: 1 }, { expireAfterSeconds: 24 * 3600 })
-	.catch((e) => console.error('pendingVerify index:', e));
+ensureIndexes(pending, [{ key: { at: 1 }, expireAfterSeconds: 24 * 3600 }]);
 
 const COOKIE = 'pv';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');

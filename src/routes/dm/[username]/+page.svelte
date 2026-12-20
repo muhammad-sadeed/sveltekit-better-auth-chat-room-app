@@ -29,6 +29,7 @@
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import { dmThread, sendDm } from '#lib/social.remote.ts';
 	import { call } from '#lib/chat/call.svelte.ts';
+	import { inbox, pollEvery } from '#lib/chat/inbox.svelte.ts';
 
 	let { data } = $props();
 
@@ -50,7 +51,8 @@
 		await window.desktop?.overlay?.close([]);
 	}
 
-	// No push channel: poll while the tab is visible, and catch up right away when it comes back.
+	// Poll while the tab is visible, and catch up right away when it comes back. Slow while the poke
+	// inbox is connected (the friend's tab pokes on send; the root layout refreshes on that).
 	onMount(() => {
 		canPopOut = !overlay && !!window.desktop?.overlay?.openDm;
 		canExpand = !!window.desktop?.overlay;
@@ -62,13 +64,24 @@
 			if (document.visibilityState === 'visible' && status !== 404 && status !== 401)
 				thread.refresh().catch(() => {});
 		};
-		const timer = setInterval(poll, 3000);
+		const stopPoll = pollEvery(poll, 3000, 10_000);
 		document.addEventListener('visibilitychange', poll);
 		return () => {
-			clearInterval(timer);
+			stopPoll();
 			document.removeEventListener('visibilitychange', poll);
 			document.documentElement.classList.remove('overlay');
 		};
+	});
+
+	// This tab just marked the friend's messages read: poke them so their "Seen" shows now. Once per
+	// marker (an optimistic send copies the field into a new value).
+	const readPoked: Record<string, number> = {}; // per username: the page is reused across DMs
+	$effect(() => {
+		const r = dmThread(data.username).current?.readPoke;
+		if (r && r.at > (readPoked[data.username] ?? 0)) {
+			readPoked[data.username] = r.at;
+			void inbox.poke(r.inbox, 'dm');
+		}
 	});
 
 	async function send(e: SubmitEvent) {
@@ -79,12 +92,13 @@
 		text = '';
 		const optimistic = { id: `pending-${++pendingSeq}`, mine: true, text: t, ts: Date.now() };
 		try {
-			await sendDm({ username: data.username, text: t }).updates(
+			const sent = await sendDm({ username: data.username, text: t }).updates(
 				dmThread(data.username).withOverride((cur) => ({
 					...cur,
 					messages: [...cur.messages, optimistic]
 				}))
 			);
+			void inbox.poke(sent.inbox, 'dm');
 		} catch (err) {
 			if (!text) text = t; // give the text back so it isn't lost
 			toast.error(
@@ -418,6 +432,12 @@
 					<SendHorizontal />
 				</Button>
 			</form>
+			<!-- The scroller hides its viewport until hydration scrolls it to the end. In the server HTML
+			     (after the composer, so the layout is final), scroll to the newest message and show it right
+			     away. Inline scripts don't run on client navigation, which keeps the hide. -->
+			<!-- eslint-disable-next-line svelte/no-at-html-tags -- static string, no user data -->
+			{@html '<script>(function(v){if(v){v.scrollTop=v.scrollHeight;v.style.visibility="visible"}})(document.querySelector("[data-slot=message-scroller-viewport]"))</' +
+				'script>'}
 		</SsrBoundary>
 	</section>
 </div>

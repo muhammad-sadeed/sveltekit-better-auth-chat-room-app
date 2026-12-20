@@ -1,11 +1,9 @@
 import { error } from '@sveltejs/kit';
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 
 // Shared across serverless instances (in-memory counters would reset per instance).
 const hits = db.collection<{ _id: string; count: number; expiresAt: Date }>('ratelimits');
-hits
-	.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
-	.catch((err) => console.error('Failed to create ratelimits TTL index:', err));
+ensureIndexes(hits, [{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
 
 export const TOO_MANY = 'Too many attempts. Try again in a bit.';
 

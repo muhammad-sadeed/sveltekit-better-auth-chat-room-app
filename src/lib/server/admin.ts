@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { getRequestEvent } from '$app/server';
 import { ADMIN_USER_IDS } from '$app/env/private';
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 import { isAdminIn } from './admin-pure.ts';
 
 export function isAdmin(userId?: string | null) {
@@ -38,6 +38,4 @@ export async function logAdmin(
 	});
 }
 
-adminlog
-	.createIndex({ at: -1 })
-	.catch((err) => console.error('Failed to create adminlog index:', err));
+ensureIndexes(adminlog, [{ key: { at: -1 } }]);

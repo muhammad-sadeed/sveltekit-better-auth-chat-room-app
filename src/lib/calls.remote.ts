@@ -8,6 +8,7 @@ import { iceServersFor, roomKeyOf } from '#lib/server/ice.ts';
 import { callCode, CALL_MAX_MS, CALL_TICKET_MS, ENDED_MS, RING_MS } from '#lib/server/call-code.ts';
 import { calls, friendOf, namesOf, pairKey, profiles } from '#lib/server/social.ts';
 import { username } from '#lib/server/social-pure.ts';
+import { topicOf } from '#lib/server/inbox-db.ts';
 
 // 1:1 voice calls between friends. The server only rings and hands out keys/tickets; audio goes
 // peer to peer (trystero) in a room whose code only the two friends can get.
@@ -24,6 +25,9 @@ async function friendPair(me: string, name: string) {
 	if (!other) error(404, 'Not friends');
 	return { other, pair: pairKey(me, other) };
 }
+
+/** The friend's poke inbox, returned by every call change so the client can poke them. */
+const inboxOf = (id: string) => topicOf(id).catch(() => null);
 
 /** Not ended and not expired (TTL deletes lag). */
 const live = () => ({ ended: { $exists: false }, expiresAt: { $gt: new Date() } });
@@ -50,7 +54,9 @@ export const startCall = command(username, async (name) => {
 	const user = requireUser();
 	await rateLimit(`call:${user.id}`, 20, 600);
 	const { other, pair } = await friendPair(user.id, name);
-	if (await answer(pair, user.id)) return { joined: true };
+	const theirs = inboxOf(other); // read alongside the call writes
+	const done = async (joined: boolean) => ({ joined, inbox: await theirs });
+	if (await answer(pair, user.id)) return done(true);
 	// One outgoing ring at a time (answered calls elsewhere are left alone).
 	await calls.deleteMany({ from: user.id, _id: { $ne: pair }, acceptedAt: { $exists: false } });
 	const now = new Date();
@@ -78,14 +84,14 @@ export const startCall = command(username, async (name) => {
 			},
 			{ upsert: true }
 		);
-		return { joined: false };
+		return done(false);
 	} catch (e) {
 		if (!isDuplicate(e)) throw e;
 	}
 	// Their ring got there first (mutual call), or we're already in an answered call.
-	if (await answer(pair, user.id)) return { joined: true };
+	if (await answer(pair, user.id)) return done(true);
 	if (await calls.findOne({ _id: pair, acceptedAt: { $exists: true }, ...live() }))
-		return { joined: true };
+		return done(true);
 	error(409, 'Try again');
 });
 
@@ -93,8 +99,9 @@ export const startCall = command(username, async (name) => {
 export const acceptCall = command(username, async (name) => {
 	const user = requireUser();
 	await rateLimit(`callact:${user.id}`, 60, 600);
-	const { pair } = await friendPair(user.id, name);
+	const { other, pair } = await friendPair(user.id, name);
 	if (!(await answer(pair, user.id))) error(404, 'That call has ended');
+	return { inbox: await inboxOf(other) };
 });
 
 /** Hang up, cancel or decline: ends the call for both sides. */
@@ -102,16 +109,17 @@ export const endCall = command(username, async (name) => {
 	const user = requireUser();
 	await rateLimit(`callact:${user.id}`, 60, 600);
 	const other = await friendOf(user.id, name);
-	if (!other) return;
+	if (!other) return null;
 	const pair = pairKey(user.id, other);
 	const doc = await calls.findOne({ _id: pair, ...live() });
-	if (!doc) return;
+	if (!doc) return null;
 	// Kept briefly (not deleted) so the caller's poll can say "Declined" rather than "No answer".
 	const declined = doc.to === user.id && !doc.acceptedAt;
 	await calls.updateOne(
 		{ _id: pair, nonce: doc.nonce, ended: { $exists: false } },
 		{ $set: { ended: declined ? 'declined' : 'ended', expiresAt: later(ENDED_MS) } }
 	);
+	return { inbox: await inboxOf(other) };
 });
 
 /**
@@ -149,7 +157,7 @@ export const callTicket = command(
 /** My call with this friend: 'ringing' | 'accepted' | 'declined' | 'ended' | null (none / no answer). */
 export const callState = query(username, async (name) => {
 	const user = requireUser();
-	await rateLimit(`callq:${user.id}`, 120, 60);
+	await rateLimit(`callq:${user.id}`, 300, 60);
 	const { pair } = await friendPair(user.id, name);
 	const doc = await calls.findOne(
 		{ _id: pair, expiresAt: { $gt: new Date() } },
@@ -159,16 +167,26 @@ export const callState = query(username, async (name) => {
 	return doc.ended ?? (doc.acceptedAt ? 'accepted' : 'ringing');
 });
 
-/** Newest unanswered ring for me, from anyone. Polled by the root layout; null when signed out. */
+/**
+ * Newest unanswered ring for me, from anyone, plus my current inbox topic (it rotates on unfriend;
+ * open tabs pick the new one up here). Polled by the root layout; null when signed out.
+ * Limit has headroom for poke-triggered refetches (coalesced to one per 2s).
+ */
 export const incomingCall = query(async () => {
 	const { locals } = getRequestEvent();
 	if (!locals.user) return null;
-	await rateLimit(`callq:${locals.user.id}`, 120, 60);
-	const ring = await calls.findOne(
-		{ to: locals.user.id, acceptedAt: { $exists: false }, ...live() },
-		{ sort: { startedAt: -1 } }
-	);
-	if (!ring) return null;
+	await rateLimit(`callq:${locals.user.id}`, 300, 60);
+	const [ring, inbox] = await Promise.all([
+		calls.findOne(
+			{ to: locals.user.id, acceptedAt: { $exists: false }, ...live() },
+			{ sort: { startedAt: -1 } }
+		),
+		topicOf(locals.user.id)
+	]);
+	return { inbox, ring: ring && (await ringFrom(ring)) };
+});
+
+async function ringFrom(ring: { from: string; startedAt: Date }) {
 	const [names, profile] = await Promise.all([
 		namesOf([ring.from]),
 		profiles.findOne({ _id: ring.from }, { projection: { username: 1 } })
@@ -180,4 +198,4 @@ export const incomingCall = query(async () => {
 		image: names.get(ring.from)?.image ?? null,
 		startedAt: ring.startedAt.getTime()
 	};
-});
+}

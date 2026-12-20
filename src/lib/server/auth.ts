@@ -5,7 +5,7 @@ import { bearer, emailOTP } from 'better-auth/plugins';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 import { sendEmail } from './email.ts';
 import { codeEmail, resetEmail } from './email-pure.ts';
 import {
@@ -30,16 +30,18 @@ const HTTP_BLOCKED = [
 // better-auth's Mongo adapter creates no indexes: without these, the session lookup on every request
 // (and sign-in by email, OTP/reset lookups) scans the whole collection. Idempotent, once per instance.
 // TTLs only delete rows better-auth already treats as expired.
-Promise.all([
-	db.collection('session').createIndex({ token: 1 }),
-	db.collection('session').createIndex({ userId: 1 }),
-	db.collection('session').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
-	db.collection('account').createIndex({ userId: 1 }),
-	db.collection('user').createIndex({ email: 1 }),
-	db.collection('verification').createIndex({ identifier: 1 }),
-	db.collection('verification').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
-	db.collection('rateLimit').createIndex({ key: 1 })
-]).catch((err) => console.error('Failed to create auth indexes:', err));
+ensureIndexes(db.collection('session'), [
+	{ key: { token: 1 } },
+	{ key: { userId: 1 } },
+	{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }
+]);
+ensureIndexes(db.collection('account'), [{ key: { userId: 1 } }]);
+ensureIndexes(db.collection('user'), [{ key: { email: 1 } }]);
+ensureIndexes(db.collection('verification'), [
+	{ key: { identifier: 1 } },
+	{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }
+]);
+ensureIndexes(db.collection('rateLimit'), [{ key: { key: 1 } }]);
 
 export const auth = betterAuth({
 	baseURL: BETTER_AUTH_URL,

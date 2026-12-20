@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 import { cleanName } from '#lib/chat/protocol.ts';
 import { safeImage } from './social-pure.ts';
 import { avatars } from './avatars.ts';
@@ -57,15 +57,17 @@ export const calls = db.collection<{
 // Idempotent; runs once per server instance. Awaited before claiming a username, so the
 // unique index exists before any duplicate could slip in.
 export const indexes = Promise.all([
-	profiles.createIndex({ username: 1 }, { unique: true }),
-	usernameHolds.createIndex({ until: 1 }, { expireAfterSeconds: 0 }),
-	friendships.createIndex({ users: 1 }),
-	dms.createIndex({ conv: 1, ts: -1, _id: -1 }),
-	calls.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
-	calls.createIndex({ to: 1 }),
-	calls.createIndex({ from: 1 })
+	ensureIndexes(profiles, [{ key: { username: 1 }, unique: true }]),
+	ensureIndexes(usernameHolds, [{ key: { until: 1 }, expireAfterSeconds: 0 }]),
+	ensureIndexes(friendships, [{ key: { users: 1 } }]),
+	ensureIndexes(dms, [{ key: { conv: 1, ts: -1, _id: -1 } }]),
+	ensureIndexes(calls, [
+		{ key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+		{ key: { to: 1 } },
+		{ key: { from: 1 } }
+	])
 ]);
-indexes.catch((err) => console.error('Failed to create social indexes:', err));
+indexes.catch(() => {}); // logged by ensureIndexes; awaited (and rethrown) where it matters
 
 /** Names nobody can claim (look official). */
 export const RESERVED = new Set([

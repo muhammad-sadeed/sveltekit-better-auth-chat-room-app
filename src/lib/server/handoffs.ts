@@ -1,13 +1,11 @@
-import { db } from './mongo.ts';
+import { db, ensureIndexes } from './mongo.ts';
 import { hashHandoffToken, newHandoffToken } from './handoff.ts';
 
 const TTL_MS = 60_000;
 
 /** One-time sign-in tokens for the Android bubble WebView. `_id` is sha256(token), never the token. */
 const handoffs = db.collection<{ _id: string; userId: string; expiresAt: Date }>('handoffs');
-handoffs
-	.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
-	.catch((err) => console.error('Failed to create handoffs TTL index:', err));
+ensureIndexes(handoffs, [{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
 
 export async function mintHandoff(userId: string) {
 	const token = newHandoffToken();
