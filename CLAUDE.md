@@ -66,6 +66,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — fix: nav logo vertical alignment (Claude)
+
+- Home nav logo sat in an inline `<a>`, so it aligned to the text baseline and rode ~6px high. Now a 36px flex box like the icon buttons (same edge gap on both sides); `Logo` svg is `block shrink-0`. Measured: logo, avatar and icon centers within 0.5px of the nav center (1280/375, light/dark).
+- BIMI: `runs-on.dev` only allows `name`, `_name`, `_name.name` and `<selector>._domainkey` record names, so `default._bimi.site` can't be published there; `bimi.svg` stays for a future own domain. DMARC on `_dmarc.site.runs-on.dev` is `p=quarantine`.
+
 ### 2026-12-20 — BIMI logo for email inboxes (Claude)
 
 - `static/bimi.svg`: the mark as SVG Tiny PS (version 1.2, `baseProfile="tiny-ps"`, `<title>`, solid square `#171717` background, no opacity/arcs/scripts/external refs; opacity layers pre-blended to `#727272`/`#b6b6b6`). Regenerate by hand if the mark changes.

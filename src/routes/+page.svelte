@@ -108,7 +108,12 @@
 			<nav
 				class="flex h-14 w-96 max-w-full items-center justify-between rounded-2xl border bg-background px-5 shadow-sm"
 			>
-				<a href={resolve('/')} aria-label="burble home"><Logo class="size-6" /></a>
+				<a
+					href={resolve('/')}
+					aria-label="burble home"
+					class="flex size-9 items-center justify-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+					><Logo class="block size-5" /></a
+				>
 
 				<a
 					href={resolve('/settings')}
