@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
@@ -11,7 +12,9 @@
 		Maximize2,
 		PictureInPicture2,
 		SendHorizontal,
-		UserX
+		UserX,
+		Phone,
+		PhoneOff
 	} from '@lucide/svelte';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -25,6 +28,7 @@
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import { dmThread, sendDm } from '#lib/social.remote.ts';
+	import { call } from '#lib/chat/call.svelte.ts';
 
 	let { data } = $props();
 
@@ -124,17 +128,22 @@
 	<ChatBackdrop class="absolute inset-0 -z-10" />
 {/if}
 
-<div class={['mx-auto flex h-dvh flex-col', overlay ? 'p-1' : 'max-w-3xl sm:p-4']}>
+<div
+	class={[
+		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px))] flex-col',
+		overlay ? 'p-1 md:h-dvh' : 'max-w-3xl sm:p-4 md:h-full md:max-w-none md:p-0'
+	]}
+>
 	<section
 		aria-label="Direct messages"
 		class={[
 			'relative flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border duration-300 fade-in motion-reduce:animate-none',
 			overlay
 				? 'rounded-2xl border bg-background/75 shadow-lg'
-				: 'bg-card slide-in-from-bottom-1 sm:rounded-2xl sm:border sm:shadow-sm'
+				: 'bg-card slide-in-from-bottom-1 sm:rounded-2xl sm:border sm:shadow-sm md:rounded-none md:border-0 md:shadow-none'
 		]}
 	>
-		<svelte:boundary>
+		<SsrBoundary>
 			{#snippet pending()}
 				<header class="flex items-center gap-3 border-b px-4 py-3">
 					<Skeleton class="size-8 rounded-full" />
@@ -207,7 +216,7 @@
 						variant="ghost"
 						size="icon-sm"
 						href="/friends"
-						class="text-muted-foreground"
+						class="text-muted-foreground md:hidden"
 						aria-label="Back to friends"
 						title="Back to friends"
 					>
@@ -225,6 +234,17 @@
 						</span>
 					</div>
 					<div class="ml-auto flex shrink-0 items-center gap-1">
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="text-muted-foreground"
+							onclick={() => call.start(thread.friend.username, thread.friend.name)}
+							disabled={!!call.friend}
+							title={call.friend?.username === thread.friend.username ? 'In call' : 'Call'}
+							aria-label="Call {thread.friend.name}"
+						>
+							<Phone />
+						</Button>
 						{#if canPopOut}
 							<Button
 								variant="ghost"
@@ -250,6 +270,34 @@
 						</Button>
 					</div>
 				</header>
+			{/if}
+
+			{#if !overlay && thread.call?.incoming && call.friend?.username !== thread.friend.username}
+				<div role="alert" class="flex items-center gap-2 border-b bg-muted/50 px-4 py-2 text-sm">
+					<Phone class="size-4 shrink-0 animate-pulse text-emerald-600" />
+					<span class="min-w-0 flex-1 truncate">{thread.friend.name} is calling</span>
+					<Button
+						size="sm"
+						class="bg-emerald-600 text-white hover:bg-emerald-600/90"
+						onclick={() => call.accept(thread.friend.username, thread.friend.name)}
+					>
+						<Phone />
+						Accept
+					</Button>
+					<Button
+						variant="destructive"
+						size="sm"
+						onclick={() => {
+							call.decline(thread.friend.username);
+							dmThread(data.username)
+								.refresh()
+								.catch(() => {});
+						}}
+					>
+						<PhoneOff />
+						Decline
+					</Button>
+				</div>
 			{/if}
 
 			<MessageScroller.Provider autoScroll>
@@ -370,7 +418,7 @@
 					<SendHorizontal />
 				</Button>
 			</form>
-		</svelte:boundary>
+		</SsrBoundary>
 	</section>
 </div>
 

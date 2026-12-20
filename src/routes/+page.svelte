@@ -1,8 +1,10 @@
 <script lang="ts">
+	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { call } from '#lib/chat/call.svelte.ts';
 	import { getUser, signOut } from '#lib/auth.remote.ts';
 	import { createRoom, joinRoom } from '#lib/rooms.remote.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -17,10 +19,12 @@
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 
-	// Keep unread counts and previews fresh while the tab is visible.
-	onMount(() => {
+	// Keep unread counts and previews fresh while the tab is visible. On desktop the sidebar polls instead.
+	const desktop = new MediaQuery('(min-width: 768px)');
+	$effect(() => {
+		if (desktop.current) return;
 		const poll = () => {
 			if (document.visibilityState === 'visible')
 				friends()
@@ -53,7 +57,7 @@
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
-<svelte:boundary>
+<SsrBoundary>
 	{#snippet pending()}
 		<div class="flex min-h-screen flex-col">
 			<header class="flex items-center justify-between border-b px-6 py-3">
@@ -151,7 +155,13 @@
 							<span class="sr-only">New friend requests</span>
 						{/if}
 					</Button>
-					<form {...signOut}>
+					<form
+						{...signOut.enhance(async ({ submit }) => {
+							// .updates() with nothing: no refresh of this page's queries (they 401 once signed out and flashed the error page)
+							await call.hangup(); // end any call while still signed in
+							await submit().updates();
+						})}
+					>
 						<Button
 							type="submit"
 							aria-label="Sign out"
@@ -238,7 +248,7 @@
 				</Card.Root>
 			</div>
 
-			<RecentChats />
+			<div class="md:hidden"><RecentChats /></div>
 
 			<p class="text-center text-xs text-muted-foreground">
 				Room messages travel directly between browsers. Direct messages are kept on the server (last
@@ -246,4 +256,4 @@
 			</p>
 		</main>
 	</div>
-</svelte:boundary>
+</SsrBoundary>

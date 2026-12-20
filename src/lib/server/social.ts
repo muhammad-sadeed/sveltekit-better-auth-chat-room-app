@@ -4,6 +4,8 @@ import { cleanName } from '#lib/chat/protocol.ts';
 import { safeImage } from './social-pure.ts';
 import { avatars } from './avatars.ts';
 
+import { pairKey } from './social-pure.ts';
+
 export { USERNAME, pairKey } from './social-pure.ts';
 
 /** DMs kept per conversation; older ones are deleted on send. */
@@ -37,6 +39,20 @@ export const dms = db.collection<{
 	text: string;
 	ts: Date;
 }>('dms');
+/** One ringing or answered call per friend pair (see calls.remote.ts). */
+export const calls = db.collection<{
+	_id: string; // pairKey
+	from: string; // caller
+	to: string; // callee
+	startedAt: Date;
+	acceptedAt?: Date;
+	/** Per-call random value: part of the P2P code, so each call gets a fresh room. */
+	nonce: string;
+	/** Set by endCall; the doc lingers briefly so the other side can tell "declined" from "no answer". */
+	ended?: 'declined' | 'ended';
+	/** Ring timeout until answered, then a cap for calls nobody hung up. TTL-deleted (lags; filter on it). */
+	expiresAt: Date;
+}>('calls');
 
 // Idempotent; runs once per server instance. Awaited before claiming a username, so the
 // unique index exists before any duplicate could slip in.
@@ -44,7 +60,10 @@ export const indexes = Promise.all([
 	profiles.createIndex({ username: 1 }, { unique: true }),
 	usernameHolds.createIndex({ until: 1 }, { expireAfterSeconds: 0 }),
 	friendships.createIndex({ users: 1 }),
-	dms.createIndex({ conv: 1, ts: -1, _id: -1 })
+	dms.createIndex({ conv: 1, ts: -1, _id: -1 }),
+	calls.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+	calls.createIndex({ to: 1 }),
+	calls.createIndex({ from: 1 })
 ]);
 indexes.catch((err) => console.error('Failed to create social indexes:', err));
 
@@ -107,9 +126,21 @@ export async function deleteSocial(userId: string) {
 		avatars.deleteOne({ _id: userId }),
 		usernameHolds.deleteMany({ userId }),
 		friendships.deleteMany({ users: userId }),
+		calls.deleteMany({ $or: [{ from: userId }, { to: userId }] }),
 		// By conv id rather than current friendships, so DMs left by any race go too. Ids are hex.
 		dms.deleteMany({ conv: { $regex: `(^|:)${userId.replace(/[^a-zA-Z0-9]/g, '')}(:|$)` } })
 	]);
+}
+
+/** The other user's id, only if `name` exists and is an accepted friend of `me`. */
+export async function friendOf(me: string, name: string) {
+	const id = (await profiles.findOne({ username: name }, { projection: { _id: 1 } }))?._id;
+	if (!id) return null;
+	const f = await friendships.findOne(
+		{ _id: pairKey(me, id), status: 'accepted' },
+		{ projection: { _id: 1 } }
+	);
+	return f ? id : null;
 }
 
 /** Heartbeats come every 60s from visible tabs; a bit of slack for a late one. */

@@ -27,6 +27,20 @@ const HTTP_BLOCKED = [
 	'/reset-password'
 ];
 
+// better-auth's Mongo adapter creates no indexes: without these, the session lookup on every request
+// (and sign-in by email, OTP/reset lookups) scans the whole collection. Idempotent, once per instance.
+// TTLs only delete rows better-auth already treats as expired.
+Promise.all([
+	db.collection('session').createIndex({ token: 1 }),
+	db.collection('session').createIndex({ userId: 1 }),
+	db.collection('session').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+	db.collection('account').createIndex({ userId: 1 }),
+	db.collection('user').createIndex({ email: 1 }),
+	db.collection('verification').createIndex({ identifier: 1 }),
+	db.collection('verification').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+	db.collection('rateLimit').createIndex({ key: 1 })
+]).catch((err) => console.error('Failed to create auth indexes:', err));
+
 export const auth = betterAuth({
 	baseURL: BETTER_AUTH_URL,
 	secret: BETTER_AUTH_SECRET,

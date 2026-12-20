@@ -6,6 +6,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
+	import { call } from '#lib/chat/call.svelte.ts';
 	import { signOut } from '#lib/auth.remote.ts';
 	import { setUsername } from '#lib/social.remote.ts';
 </script>
@@ -55,7 +56,13 @@
 				<Button type="submit" form="username-form" class="w-full" loading={setUsername.pending > 0}>
 					Continue
 				</Button>
-				<form {...signOut}>
+				<form
+					{...signOut.enhance(async ({ submit }) => {
+						// .updates() with nothing: no refresh of this page's queries (they 401 once signed out and flashed the error page)
+						await call.hangup(); // end any call while still signed in
+						await submit().updates();
+					})}
+				>
 					<button
 						type="submit"
 						class="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"

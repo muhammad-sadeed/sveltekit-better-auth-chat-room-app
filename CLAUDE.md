@@ -32,6 +32,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
 - `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
 - `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
+- `src/lib/calls.remote.ts` + `src/lib/chat/call.svelte.ts` (singleton) + `src/lib/server/{call-code,ice}.ts` — 1:1 friend voice calls (ringing in Mongo `calls`, audio over trystero)
 - `src/lib/server/email.ts` (Resend over fetch; dev without `RESEND_API_KEY` logs the code), `pending-verify.ts` (binds a code to the signing-up browser)
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
@@ -65,6 +66,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-20 — friends sidebar, friend voice calls, speed, sign-out fix (Claude, via 5 agents)
+
+- **Sidebar** (md+): root layout wraps `/` and `/dm/[username]` (not `?overlay`) in a 300px `aside` + pane. Aside shell is server-rendered (no horizontal jump); `FriendsSidebar` (friends() list, avatars/online, preview, unread, requests row, search, error state) mounts only when `MediaQuery('(min-width: 768px)')` matches. One `friends()` poller: sidebar on desktop, home on mobile. Open chat's row counts as read. Mobile unchanged (Recent chats on home).
+- **Friend calls**: DM header Call → ring (`calls` doc `{_id: pairKey, from, to, nonce, startedAt, acceptedAt?, ended?, expiresAt}`, 45s ring, TTL) → callee Accept (DM banner, or global pill polled via `incomingCall` every 5s) → both fetch `callTicket` (friends + accepted only) and join a per-call trystero room `callCode(secret, pair, nonce)` with voice on. `Room({ onlyUser: friendId })` treats peers with another ticket userId as unverified (own second device never counts). startCall is atomic (mutual calls connect; never overwrites an answered call). Decline → caller sees "Declined" (doc kept 10s with `ended`). Call tickets 10 min, refreshed every 5. Call survives client navigation; sign-out hangs up first; tab close best effort (ring expires 45s). Call bar: floating pill md+, in-flow strip below md (pages subtract `--call-bar-h`). Limits: start 20/10min, accept/end 60/10min, polls 120/min.
+- **Sign-out 401 flash**: the unenhanced remote form redirected with `refreshAll`, re-running `friends()` without a session → 401 page, then a second navigation. Fixed with `signOut.enhance(async ({ submit }) => { await submit().updates(); })` (home + /welcome).
+- **Speed**: `SsrBoundary` (`pending` only in the browser) so signed-in pages server-render their query data instead of skeletons + 2–3 follow-up requests (/ 949→373 ms content at 100 ms RTT; DM 964→846). Settings had a hidden SSR 500 (`value=` next to `.as()`), fixed. better-auth Mongo indexes (session.token/userId, account.userId, user.email, verification.identifier, rateLimit.key + TTL on expired session/verification) — sessions were full-scanned per request. `tailwind-variants/lite` in generated button/bubble (−8 KB gzip every page). Font preload tried and reverted (slower first paint).
+- Verified: 2 reviews (call privacy/own-device/races fixed) + E2E on memory DB: sign-out frames, sidebar, calls (14 checks: no audio before accept, mutual, decline, expiry, own device, unfriend), room voice regression, 375/1280 light/dark.
+- Known: no ringtone; hang-up/decline noticed by polling (≤3–5s); from the friend's side my second device is still "me"; session cookie cache not enabled (revocation delay).
 
 ### 2026-12-20 — release v1.0.0 (Claude)
 
