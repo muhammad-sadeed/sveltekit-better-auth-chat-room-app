@@ -10,6 +10,10 @@
 	import { toast } from '@yusufceng1z/ding-svelte';
 
 	let isSignUp = $state(false);
+	const confirmValue = $derived(signUp.fields.confirm.value() ?? '');
+	const mismatch = $derived(
+		confirmValue !== '' && confirmValue !== (signUp.fields.password.value() ?? '')
+	);
 
 	$effect(() => {
 		if (signUp.result?.error) {
@@ -177,6 +181,24 @@
 									required
 								/>
 							</div>
+							<div class="grid gap-2">
+								<Label for="confirm">Confirm password</Label>
+								<Input
+									{...signUp.fields.confirm.as('password')}
+									id="confirm"
+									placeholder="Type it again"
+									autocomplete="new-password"
+									aria-invalid={mismatch || undefined}
+									required
+								/>
+								{#if mismatch}
+									<p class="text-sm text-destructive">Passwords don't match</p>
+								{:else}
+									{#each signUp.fields.confirm.issues() ?? [] as issue (issue.message)}
+										<p class="text-sm text-destructive">{issue.message}</p>
+									{/each}
+								{/if}
+							</div>
 						</div>
 					</form>
 				{:else}
@@ -221,6 +243,7 @@
 					form="auth-form"
 					class="w-full"
 					loading={isSignUp ? signUp.pending > 0 : signIn.pending > 0}
+					disabled={isSignUp && mismatch}
 				>
 					{isSignUp ? 'Create account' : 'Login'}
 				</Button>

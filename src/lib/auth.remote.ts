@@ -57,8 +57,9 @@ export const signIn = form(creds, async ({ email, password }) => {
 });
 
 export const signUp = form(
-	creds.extend({ name: z.string().trim().min(1).max(40) }),
-	async (data) => {
+	creds.extend({ name: z.string().trim().min(1).max(40), confirm: z.string().max(128) }),
+	async ({ confirm, ...data }, issue) => {
+		if (data.password !== confirm) invalid(issue.confirm("Passwords don't match"));
 		if (await overLimit(`signup:ip:${getRequestEvent().getClientAddress()}`, 20, 3600))
 			return { error: TOO_MANY };
 		const start = Date.now();
