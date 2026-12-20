@@ -66,6 +66,14 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — reset: confirm password (Claude, via 1 agent)
+
+- `/reset` has a Confirm password field: live "Passwords don't match" + submit disabled while it differs; `resetPassword` refuses a mismatch server-side (`invalid(issue.confirm)`) before touching the token. E2E: client state, matching reset, mismatch via `requestSubmit` and no-JS POST refused (hash + token unchanged), bad token, 375px light/dark.
+
+### 2026-12-20 — email backdrop (Claude)
+
+- Emails use the app's chat-bubble backdrop (`chat-backdrop.svelte`, dark colors) behind the card: rendered once to `static/email-bg.png` (400px tile shown at 200px, 4.6 KB) and set as `background` attr + inline `background-image` on the outer table (email clients don't render inline SVG). `codeEmail(origin, code)` now takes the origin like `resetEmail`. Outlook desktop and clients blocking images show the plain dark bg. If the backdrop component changes, regenerate the tile.
+
 ### 2026-12-20 — emails match the app (Claude)
 
 - Verification-code and reset emails redesigned in the app's dark theme (`layout()` in `email-pure.ts`): `#0a0a0a` page, `#171717` card with hairline border, 24px radius, wordmark with a bubble mark, message as an incoming chat bubble (the backdrop motif), code in a mono well / light primary button + paste-able link. Table layout + inline styles for email clients; `color-scheme: dark` meta so clients don't invert it. Preheader text. Checked as rendered HTML at 640/375px, not in real clients (Gmail/Outlook may still restyle).

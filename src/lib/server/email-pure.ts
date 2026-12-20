@@ -18,21 +18,26 @@ const FONT = `'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helveti
  * fixed strings, digits, or a URL already restricted to URL-safe chars.
  */
 function layout(o: {
+	origin: string;
 	preheader: string;
 	title: string;
 	message: string;
 	action: string;
 	note: string;
 }) {
+	// The app's chat-bubble backdrop (chat-backdrop.svelte, dark) as a hosted tile: email clients
+	// don't render inline SVG. Clients that drop background images (Outlook desktop) show plain bg.
+	const tile = `${new URL(o.origin).origin}/email-bg.png`;
+	const backdrop = `background-color:${C.bg};background-image:url('${tile}');background-repeat:repeat;background-size:200px 200px`;
 	return (
 		`<!doctype html><html lang="en"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
 		// Ask clients not to auto-invert: the mail is already dark.
 		`<meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark">` +
 		`<title>${o.title}</title></head>` +
-		`<body style="margin:0;padding:0;background:${C.bg};color:${C.fg};font-family:${FONT}">` +
+		`<body style="margin:0;padding:0;${backdrop};color:${C.fg};font-family:${FONT}">` +
 		`<div style="display:none;max-height:0;overflow:hidden;opacity:0">${o.preheader}</div>` +
-		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.bg}"><tr><td align="center" style="padding:40px 16px">` +
+		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" background="${tile}" bgcolor="${C.bg}" style="${backdrop}"><tr><td align="center" style="padding:48px 16px">` +
 		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px">` +
 		// Wordmark
 		`<tr><td style="padding:0 4px 20px;font-size:15px;font-weight:600;color:${C.fg};letter-spacing:-0.01em">` +
@@ -53,12 +58,13 @@ function layout(o: {
 	);
 }
 
-export function codeEmail(code: string) {
+export function codeEmail(origin: string, code: string) {
 	// Only digits ever reach the HTML; anything else is dropped rather than escaped.
 	const safe = code.replace(/\D/g, '').slice(0, 10);
 	const subject = `${safe} is your P2P Chat verification code`;
 	const text = `Your P2P Chat verification code is ${safe}.\n\nIt expires in 10 minutes. If you didn't sign up, ignore this email.`;
 	const html = layout({
+		origin,
 		preheader: `Your code is ${safe}. It expires in 10 minutes.`,
 		title: 'Confirm your email',
 		message: 'Here is your code. Enter it in the app to confirm your email.',
@@ -78,6 +84,7 @@ export function resetEmail(origin: string, token: string) {
 	const subject = 'Reset your P2P Chat password';
 	const text = `Open this link to set a new P2P Chat password:\n\n${url}\n\nIt expires in 1 hour and works once. If you didn't ask to reset your password, ignore this email. Your password stays the same.`;
 	const html = layout({
+		origin,
 		preheader: 'Set a new password. The link expires in 1 hour.',
 		title: 'Reset your password',
 		message: 'Someone asked to reset your password. If it was you, set a new one below.',
