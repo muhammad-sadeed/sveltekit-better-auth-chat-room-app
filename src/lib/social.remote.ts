@@ -13,6 +13,7 @@ import {
 	profiles,
 	friendships,
 	dms,
+	calls,
 	namesOf,
 	trimConversation
 } from '#lib/server/social.ts';
@@ -78,11 +79,24 @@ export const friends = query(async () => {
 	const user = requireUser();
 	const docs = await friendships.find({ users: user.id }).sort({ createdAt: -1 }).toArray();
 	const others = docs.map((f) => f.users.find((u) => u !== user.id) ?? '');
-	const [names, handles] = await Promise.all([
+	const [names, handles, rings] = await Promise.all([
 		namesOf(others),
-		profiles.find({ _id: { $in: others } }).toArray()
+		profiles.find({ _id: { $in: others } }).toArray(),
+		// Friends ringing me right now (unanswered).
+		calls
+			.find(
+				{
+					to: user.id,
+					acceptedAt: { $exists: false },
+					ended: { $exists: false },
+					expiresAt: { $gt: new Date() }
+				},
+				{ projection: { from: 1 } }
+			)
+			.toArray()
 	]);
 	const handle = new Map(handles.map((p) => [p._id, p.username]));
+	const ringing = new Set(rings.map((c) => c.from));
 	const seen = new Map(handles.map((p) => [p._id, p.lastSeen?.getTime() ?? 0]));
 	// At most DM_KEEP messages per conversation, so fetching their timestamps is cheap.
 	const accepted = docs.filter((f) => f.status === 'accepted');
@@ -120,6 +134,8 @@ export const friends = query(async () => {
 			image: string | null;
 			unread: number;
 			online: boolean;
+			/** This friend is calling me (unanswered ring). */
+			ringing: boolean;
 			last: { text: string; mine: boolean; ts: number } | null;
 		}[]
 	>;
@@ -134,6 +150,7 @@ export const friends = query(async () => {
 			unread: unread.get(f._id) ?? 0,
 			// Only friends see each other's presence; requests don't reveal it.
 			online: f.status === 'accepted' && Date.now() - (seen.get(others[i]) ?? 0) < ONLINE_MS,
+			ringing: f.status === 'accepted' && ringing.has(others[i]),
 			last: lastOf(latest.get(f._id), user.id)
 		};
 		if (f.status === 'accepted') list.friends.push(entry);
@@ -220,7 +237,11 @@ export const removeFriend = command(username, async (name) => {
 	const other = await idOf(name);
 	if (!other) error(404, 'Not found');
 	const conv = pairKey(user.id, other);
-	await Promise.all([friendships.deleteOne({ _id: conv }), dms.deleteMany({ conv })]);
+	await Promise.all([
+		friendships.deleteOne({ _id: conv }),
+		dms.deleteMany({ conv }),
+		calls.deleteOne({ _id: conv })
+	]);
 	friends().refresh();
 });
 
@@ -228,11 +249,12 @@ export const dmThread = query(username, async (name) => {
 	const user = requireUser();
 	const other = await friendId(user.id, name);
 	const conv = pairKey(user.id, other);
-	const [names, docs, pair, theirProfile] = await Promise.all([
+	const [names, docs, pair, theirProfile, ring] = await Promise.all([
 		namesOf([other]),
 		dms.find({ conv }).sort(NEWEST).limit(DM_KEEP).toArray(),
 		friendships.findOne({ _id: conv }, { projection: { read: 1 } }),
-		profiles.findOne({ _id: other }, { projection: { lastSeen: 1 } })
+		profiles.findOne({ _id: other }, { projection: { lastSeen: 1 } }),
+		calls.findOne({ _id: conv, ended: { $exists: false }, expiresAt: { $gt: new Date() } })
 	]);
 	const lastSeen = theirProfile?.lastSeen?.getTime() ?? null;
 	// Viewing the thread marks it read. Conditional, so the 3s poll only writes when something new arrived.
@@ -255,6 +277,10 @@ export const dmThread = query(username, async (name) => {
 		},
 		/** My messages at or before this time have been seen by the friend (read receipts). */
 		seenUpTo: pair?.read?.[other]?.getTime() ?? 0,
+		/** A live call between us; `incoming` = they're ringing me and nobody answered yet. */
+		call: ring
+			? { incoming: ring.to === user.id && !ring.acceptedAt, startedAt: ring.startedAt.getTime() }
+			: null,
 		messages: docs.reverse().map((m) => ({
 			id: m._id!.toString(),
 			mine: m.from === user.id,

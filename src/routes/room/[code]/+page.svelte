@@ -272,7 +272,12 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (viewer = null)} />
 
-<div class={['mx-auto flex h-dvh flex-col', overlay ? 'p-1' : 'max-w-3xl sm:p-4']}>
+<div
+	class={[
+		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px))] flex-col md:h-dvh',
+		overlay ? 'p-1' : 'max-w-3xl sm:p-4'
+	]}
+>
 	<section
 		aria-label="Chat"
 		ondragover={(e) => {

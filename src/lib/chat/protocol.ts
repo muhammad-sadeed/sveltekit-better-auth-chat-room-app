@@ -164,6 +164,16 @@ export async function verifyTicket(
 	expect: { code: string; peerId: string },
 	now = Date.now()
 ): Promise<string | null> {
+	return (await verifyTicketUser(publicKey, ticket, expect, now))?.name ?? null;
+}
+
+/** Like verifyTicket, but also returns the signed user id. */
+export async function verifyTicketUser(
+	publicKey: JsonWebKey,
+	ticket: unknown,
+	expect: { code: string; peerId: string },
+	now = Date.now()
+): Promise<{ name: string; userId: string } | null> {
 	try {
 		const t = ticket as Ticket;
 		if (typeof t?.payload !== 'string' || typeof t?.sig !== 'string') return null;
@@ -179,7 +189,7 @@ export async function verifyTicket(
 		if (!ok) return null;
 		const p = JSON.parse(t.payload) as TicketPayload;
 		if (p.code !== expect.code || p.peerId !== expect.peerId || !(p.exp > now)) return null;
-		return cleanName(p.name);
+		return { name: cleanName(p.name), userId: String(p.userId) };
 	} catch {
 		// Bad base64/JSON, or a runtime without Ed25519 WebCrypto: treat as unverified.
 		return null;

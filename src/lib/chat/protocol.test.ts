@@ -14,6 +14,7 @@ import {
 	newId,
 	parseHistoryItem,
 	verifyTicket,
+	verifyTicketUser,
 	type ChatMessage
 } from './protocol.ts';
 import { makeTicketSigner } from '../server/tickets.ts';
@@ -158,6 +159,10 @@ describe('tickets', () => {
 
 	test('valid ticket verifies to the signed name', async () => {
 		expect(await verifyTicket(signer.publicKey, signer.sign(payload), expectOk)).toBe('Ada');
+		expect(await verifyTicketUser(signer.publicKey, signer.sign(payload), expectOk)).toEqual({
+			name: 'Ada',
+			userId: payload.userId
+		});
 	});
 	test('same secret gives same key', () => {
 		expect(makeTicketSigner('test-secret').publicKey).toEqual(signer.publicKey);

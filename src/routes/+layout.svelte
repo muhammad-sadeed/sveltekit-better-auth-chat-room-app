@@ -9,8 +9,13 @@
 	import { X } from '@lucide/svelte';
 	import { onNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { isAndroidApp } from '#lib/android.ts';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import FriendsSidebar from '#lib/components/friends-sidebar.svelte';
 	import { heartbeat } from '#lib/social.remote.ts';
+	import CallBar from '#lib/components/call-bar.svelte';
+	import { call } from '#lib/chat/call.svelte.ts';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -33,11 +38,24 @@
 		sessionStorage.setItem('banner-dismissed', text);
 	}
 
+	const desktop = new MediaQuery('(min-width: 768px)');
+	const sidebar = $derived(
+		(page.route.id === '/' || page.route.id === '/dm/[username]') &&
+			!page.url.searchParams.has('overlay')
+	);
+
 	// Follow the app's light/dark toggle, not just the OS setting.
 	$effect(() => toast.configure({ theme: mode.current ?? 'system' }));
 
 	// Records the Android app flag from `?source=twa` on first load.
 	onMount(isAndroidApp);
+
+	// Voice calls: no call bar (or ring polling) in pop-outs or before the user is fully signed in.
+	const NO_CALLS = ['/login', '/verify', '/welcome', '/forgot', '/reset'];
+	const callsOff = $derived(
+		page.url.searchParams.has('overlay') || NO_CALLS.includes(page.url.pathname)
+	);
+	onMount(() => call.watch(() => callsOff));
 
 	// Presence for friends' online dots: ping while this tab is visible (no-op when signed out).
 	onMount(() => {
@@ -91,25 +109,53 @@
 <ModeWatcher />
 <Toaster position="bottom-right" />
 <DesktopUpdate />
-{#if banner}
-	<div
-		role="status"
-		class={[
-			'flex items-center gap-2 px-4 py-1.5 text-sm',
-			banner.tone === 'warning'
-				? 'bg-amber-500/15 text-amber-900 dark:text-amber-200'
-				: 'bg-primary/10 text-foreground'
-		]}
-	>
-		<span class="min-w-0 flex-1 text-center break-words">{banner.text}</span>
-		<button
-			type="button"
-			class="shrink-0 opacity-70 hover:opacity-100"
-			aria-label="Dismiss"
-			onclick={dismiss}
+<div class={sidebar ? 'md:flex md:h-dvh md:flex-col' : 'contents'}>
+	{#if !callsOff}
+		<CallBar />
+	{/if}
+	{#if banner}
+		<div
+			role="status"
+			class={[
+				'flex items-center gap-2 px-4 py-1.5 text-sm',
+				banner.tone === 'warning'
+					? 'bg-amber-500/15 text-amber-900 dark:text-amber-200'
+					: 'bg-primary/10 text-foreground'
+			]}
 		>
-			<X class="size-4" />
-		</button>
-	</div>
-{/if}
-{@render children()}
+			<span class="min-w-0 flex-1 text-center break-words">{banner.text}</span>
+			<button
+				type="button"
+				class="shrink-0 opacity-70 hover:opacity-100"
+				aria-label="Dismiss"
+				onclick={dismiss}
+			>
+				<X class="size-4" />
+			</button>
+		</div>
+	{/if}
+	<!-- Desktop: friends sidebar beside home and DMs (not the pop-out overlay). The column is rendered server-side (CSS shows it from md up) so nothing shifts on hydration; the list itself mounts only on desktop. -->
+	{#if sidebar}
+		<div class="md:flex md:min-h-0 md:flex-1">
+			<aside class="hidden w-75 shrink-0 border-r bg-card md:block">
+				{#if desktop.current}
+					<FriendsSidebar />
+				{:else}
+					<h2 class="px-4 pt-4 pb-2 text-lg font-semibold tracking-tight">Chats</h2>
+					{#each [0, 1, 2, 3] as i (i)}
+						<div class="flex items-center gap-3 px-4 py-2.5">
+							<Skeleton class="size-10 rounded-full" />
+							<div class="flex flex-1 flex-col gap-1.5">
+								<Skeleton class="h-3.5 w-24" />
+								<Skeleton class="h-3 w-36" />
+							</div>
+						</div>
+					{/each}
+				{/if}
+			</aside>
+			<div class="min-w-0 md:flex-1 md:overflow-y-auto">{@render children()}</div>
+		</div>
+	{:else}
+		{@render children()}
+	{/if}
+</div>

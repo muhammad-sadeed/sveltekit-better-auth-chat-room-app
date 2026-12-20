@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { ArrowLeft, Check, Flag, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
@@ -71,7 +72,7 @@
 		<div class="ml-auto"><AlwaysOnTopToggle variant="ghost" size="icon-sm" /></div>
 	</div>
 
-	<svelte:boundary>
+	<SsrBoundary>
 		{#snippet pending()}
 			<Skeleton class="h-40 w-full rounded-xl" />
 		{/snippet}
@@ -234,7 +235,7 @@
 				</section>
 			{/if}
 		{/if}
-	</svelte:boundary>
+	</SsrBoundary>
 </main>
 
 <ReportDialog bind:this={report} />

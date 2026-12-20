@@ -14,7 +14,7 @@ import {
 	parseImageMeta,
 	parseVoice,
 	sniffImage,
-	verifyTicket,
+	verifyTicketUser,
 	type ChatMessage,
 	type Ticket,
 	type WireChat,
@@ -85,6 +85,8 @@ export class Room {
 		ticketKey: JsonWebKey;
 		ticket: Ticket;
 		me: { name: string };
+		/** 1:1 calls: only this user's peers count as verified (not my own other devices). */
+		onlyUser?: string;
 	}) {
 		this.#code = opts.code;
 		this.#me = opts.me;
@@ -177,8 +179,11 @@ export class Room {
 
 		hello.onMessage = async ({ ticket }, { peerId }) => {
 			if (this.#verifying.has(peerId)) return; // one hello per peer
-			const pending = verifyTicket(opts.ticketKey, ticket, { code: this.#code, peerId }).then(
-				(name): Peer => ({ name: name ?? UNVERIFIED, verified: name !== null })
+			const pending = verifyTicketUser(opts.ticketKey, ticket, { code: this.#code, peerId }).then(
+				(v): Peer => {
+					const ok = !!v && (!opts.onlyUser || v.userId === opts.onlyUser);
+					return { name: ok ? v.name : UNVERIFIED, verified: ok };
+				}
 			);
 			this.#verifying.set(peerId, pending);
 			const peer = await pending;

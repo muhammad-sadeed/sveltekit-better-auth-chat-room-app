@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { ArrowLeft, ImageUp, Trash2 } from '@lucide/svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -102,7 +103,7 @@
 		<h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
 	</div>
 
-	<svelte:boundary>
+	<SsrBoundary>
 		{#snippet pending()}
 			<Skeleton class="h-40 w-full rounded-xl" />
 			<Skeleton class="h-40 w-full rounded-xl" />
@@ -187,9 +188,8 @@
 					<Card.Content class="grid gap-2">
 						<Label for="username">New username</Label>
 						<Input
-							{...changeUsername.fields.username.as('text')}
+							{...changeUsername.fields.username.as('text', me.username)}
 							id="username"
-							value={changeUsername.fields.username.value() || me.username}
 							autocomplete="off"
 							maxlength={20}
 							required
@@ -275,5 +275,5 @@
 				</Card.Footer>
 			</form>
 		</Card.Root>
-	</svelte:boundary>
+	</SsrBoundary>
 </main>
