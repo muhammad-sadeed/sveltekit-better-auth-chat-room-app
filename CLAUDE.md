@@ -66,6 +66,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — release v1.0.0 (Claude)
+
+- First 1.0: Burble rebrand (name, mark, icons, Figtree), voice chat in rooms (desktop mic permission), email verification, forgot password, admin panel. Windows + Android builds from the `v1.0.0` tag.
+
 ### 2026-12-20 — voice chat in rooms (Claude, via 3 agents)
 
 - Opt-in voice in rooms, browser-to-browser (trystero `addStream`/`onPeerStream`, audio only, echo cancellation/noise suppression). Header: Join voice → Mute / Leave voice; strip shows "N in voice" with per-person mic/muted icon. `voice` action `{on, muted}` (`parseVoice` in `protocol.ts`, booleans only; "on" rate-gated, "off" always applied).
