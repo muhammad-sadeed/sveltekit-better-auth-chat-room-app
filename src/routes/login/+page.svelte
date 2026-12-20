@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import Logo from '#lib/components/logo.svelte';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -92,7 +93,7 @@
 		JSON.stringify({
 			'@context': 'https://schema.org',
 			'@type': 'WebApplication',
-			name: 'P2P Chat',
+			name: 'Burble',
 			applicationCategory: 'CommunicationApplication',
 			operatingSystem: 'Web, Windows, Android',
 			description:
@@ -104,7 +105,7 @@
 </script>
 
 <svelte:head>
-	<title>P2P Chat · Private chat rooms, browser to browser</title>
+	<title>Burble · Private chat rooms, browser to browser</title>
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -- static string, no user data -->
 	{@html jsonLd}
 </svelte:head>
@@ -127,6 +128,7 @@
 		<Card.Root
 			class="animate-in rounded-none border-0 bg-transparent shadow-none ring-0 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
 		>
+			<div class="px-6 pt-2"><Logo wordmark class="size-6" /></div>
 			<Card.Header>
 				<Card.Title>{isSignUp ? 'Create an account' : 'Sign in'}</Card.Title>
 				<Card.Description>

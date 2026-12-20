@@ -1,4 +1,4 @@
-# P2P Chat (sv-better-auth)
+# Burble (sv-better-auth)
 
 Authenticated peer-to-peer chat rooms. Server handles auth + room codes only; messages go browser-to-browser over WebRTC.
 
@@ -65,6 +65,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-20 — brand: Burble, new mark, Figtree (Claude, via 2 agents)
+
+- Name "P2P Chat" → **Burble** (to talk in a bubbling, run-on way); wordmark lowercase `burble`. Titles, OG/manifest/JSON-LD, emails, error/maintenance pages, Electron window titles, Android `app_name` + overlay permission text, APK asset name (`Burble-<ver>.apk`), README.
+- Mark: two overlapping rounded squares (two peers), back 40% / front 70% opacity, shared part solid — one color + opacity, so it works in both themes and as the Android monochrome icon (`src/lib/assets/logo.svg`, 32×32; `Logo` component in home nav + login; favicon = dark tile). Icons regenerated from logo.svg: `electron/build/generate-icon.mjs` (Electron 1024, PWA 192/512/maskable) and `android/scripts/generate-icons.mjs` (adaptive foreground/monochrome, splash, widget preview; adaptive background `#171717`). Both center on the mark's bounding box (`BOX`), update it if the mark changes. `static/email-logo.png` (emails), `static/og.png` regenerated.
+- Font Inter → Figtree (`@fontsource-variable/figtree`); emails list Figtree first in the system stack.
+- **Kept on purpose:** Electron `productName`/`appId` (`P2P Chat`, `com.muhammadsadeed.p2pchat`) and Android package id — renaming productName moves Electron's userData folder (everyone signed out) and the Windows install folder; the installed shell still says "P2P Chat" in the Start menu until a planned migration. Vercel `EMAIL_FROM` display name must be changed by the user (`Burble <no-reply@site.runs-on.dev>`).
 
 ### 2026-12-20 — SEO + link previews (Claude, via 1 agent)
 

@@ -3,7 +3,7 @@
     <color name="system_bar_light">#FFFFFF</color>
     <color name="system_bar_dark">#0A0A0A</color>
     <color name="splash_background">#FFFFFF</color>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="ic_launcher_background">#171717</color>
 
     <color name="widget_background">#FFFFFF</color>
     <color name="widget_text">#0A0A0A</color>

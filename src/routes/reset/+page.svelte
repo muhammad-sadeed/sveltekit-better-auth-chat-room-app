@@ -22,7 +22,7 @@
 </script>
 
 <svelte:head>
-	<title>Set a new password · P2P Chat</title>
+	<title>Set a new password · Burble</title>
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
 

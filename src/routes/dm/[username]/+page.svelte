@@ -117,7 +117,7 @@
 </script>
 
 <svelte:head>
-	<title>{dmThread(data.username).current?.friend.name ?? `@${data.username}`} · P2P Chat</title>
+	<title>{dmThread(data.username).current?.friend.name ?? `@${data.username}`} · Burble</title>
 </svelte:head>
 
 {#if !overlay}

@@ -112,7 +112,7 @@ async function maintenance(event: RequestEvent): Promise<Response | undefined> {
 		return;
 	if (event.isDataRequest) error(503, message);
 	return new Response(
-		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance · P2P Chat</title><style>:root{color-scheme:light dark}body{font:16px system-ui;display:flex;min-height:100dvh;align-items:center;justify-content:center;text-align:center;margin:0;padding:1rem}</style><main><h1>Maintenance</h1><p>${esc(message)}</p></main>`,
+		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance · Burble</title><style>:root{color-scheme:light dark}body{font:16px system-ui;display:flex;min-height:100dvh;align-items:center;justify-content:center;text-align:center;margin:0;padding:1rem}</style><main><h1>Maintenance</h1><p>${esc(message)}</p></main>`,
 		{ status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '300' } }
 	);
 }

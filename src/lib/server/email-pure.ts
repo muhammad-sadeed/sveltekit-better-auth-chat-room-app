@@ -11,7 +11,7 @@ const C = {
 	primary: '#e5e5e5',
 	onPrimary: '#171717'
 };
-const FONT = `'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
+const FONT = `'Figtree',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
 
 /**
  * Table layout + inline styles (what email clients support). Callers pass only trusted markup:
@@ -41,8 +41,8 @@ function layout(o: {
 		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px">` +
 		// Wordmark
 		`<tr><td style="padding:0 4px 20px;font-size:15px;font-weight:600;color:${C.fg};letter-spacing:-0.01em">` +
-		`<span style="display:inline-block;width:10px;height:10px;border-radius:5px 5px 5px 1px;background:${C.primary};margin-right:8px;vertical-align:middle"></span>` +
-		`<span style="vertical-align:middle">P2P Chat</span></td></tr>` +
+		`<img src="${new URL(o.origin).origin}/email-logo.png" width="22" height="22" alt="" style="display:inline-block;width:22px;height:22px;margin-right:8px;vertical-align:middle;border:0">` +
+		`<span style="vertical-align:middle;font-size:18px">burble</span></td></tr>` +
 		// Card
 		`<tr><td style="background:${C.card};border:1px solid ${C.border};border-radius:24px;padding:32px 28px">` +
 		`<h1 style="margin:0 0 20px;font-size:20px;line-height:28px;font-weight:600;color:${C.fg}">${o.title}</h1>` +
@@ -53,7 +53,7 @@ function layout(o: {
 		o.action +
 		`<p style="margin:24px 0 0;font-size:13px;line-height:20px;color:${C.muted}">${o.note}</p>` +
 		`</td></tr>` +
-		`<tr><td style="padding:20px 4px 0;font-size:12px;line-height:18px;color:${C.muted}">Sent by P2P Chat. You can't reply to this email.</td></tr>` +
+		`<tr><td style="padding:20px 4px 0;font-size:12px;line-height:18px;color:${C.muted}">Sent by Burble. You can't reply to this email.</td></tr>` +
 		`</table></td></tr></table></body></html>`
 	);
 }
@@ -61,8 +61,8 @@ function layout(o: {
 export function codeEmail(origin: string, code: string) {
 	// Only digits ever reach the HTML; anything else is dropped rather than escaped.
 	const safe = code.replace(/\D/g, '').slice(0, 10);
-	const subject = `${safe} is your P2P Chat verification code`;
-	const text = `Your P2P Chat verification code is ${safe}.\n\nIt expires in 10 minutes. If you didn't sign up, ignore this email.`;
+	const subject = `${safe} is your Burble verification code`;
+	const text = `Your Burble verification code is ${safe}.\n\nIt expires in 10 minutes. If you didn't sign up, ignore this email.`;
 	const html = layout({
 		origin,
 		preheader: `Your code is ${safe}. It expires in 10 minutes.`,
@@ -81,8 +81,8 @@ export function codeEmail(origin: string, code: string) {
 /** Reset link mail. Token is restricted to URL-safe chars so nothing else reaches the HTML or URL. */
 export function resetEmail(origin: string, token: string) {
 	const url = `${new URL(origin).origin}/reset?token=${token.replace(/[^A-Za-z0-9_-]/g, '')}`;
-	const subject = 'Reset your P2P Chat password';
-	const text = `Open this link to set a new P2P Chat password:\n\n${url}\n\nIt expires in 1 hour and works once. If you didn't ask to reset your password, ignore this email. Your password stays the same.`;
+	const subject = 'Reset your Burble password';
+	const text = `Open this link to set a new Burble password:\n\n${url}\n\nIt expires in 1 hour and works once. If you didn't ask to reset your password, ignore this email. Your password stays the same.`;
 	const html = layout({
 		origin,
 		preheader: 'Set a new password. The link expires in 1 hour.',

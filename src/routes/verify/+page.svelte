@@ -52,7 +52,7 @@
 	}
 </script>
 
-<svelte:head><title>Check your email · P2P Chat</title></svelte:head>
+<svelte:head><title>Check your email · Burble</title></svelte:head>
 
 <div class="relative flex min-h-screen items-center justify-center px-6 py-10">
 	<ChatBackdrop />

@@ -10,7 +10,7 @@
 	import { setUsername } from '#lib/social.remote.ts';
 </script>
 
-<svelte:head><title>Pick a username · P2P Chat</title></svelte:head>
+<svelte:head><title>Pick a username · Burble</title></svelte:head>
 
 <div class="relative flex min-h-screen items-center justify-center px-6 py-10">
 	<ChatBackdrop />

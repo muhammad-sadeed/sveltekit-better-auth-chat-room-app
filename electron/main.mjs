@@ -218,7 +218,7 @@ function openOverlay(page, back) {
 		transparent: true,
 		backgroundColor: '#00000000',
 		alwaysOnTop: true,
-		title: 'P2P Chat',
+		title: 'Burble',
 		webPreferences: {
 			preload: path.join(__dirname, 'preload.cjs'),
 			contextIsolation: true,
@@ -303,7 +303,7 @@ function createWindow(url) {
 	win = new BrowserWindow({
 		width: 1200,
 		height: 800,
-		title: 'P2P Chat',
+		title: 'Burble',
 		webPreferences: {
 			preload: path.join(__dirname, 'preload.cjs'),
 			contextIsolation: true,

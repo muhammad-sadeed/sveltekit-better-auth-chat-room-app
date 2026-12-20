@@ -4,7 +4,7 @@
 </script>
 
 <svelte:head>
-	<title>{page.status} · P2P Chat</title>
+	<title>{page.status} · Burble</title>
 </svelte:head>
 
 <main class="flex h-dvh flex-col items-center justify-center gap-4 bg-background p-4 text-center">
