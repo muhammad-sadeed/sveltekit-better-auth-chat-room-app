@@ -66,6 +66,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — sign-up: confirm password (Claude, via 1 agent)
+
+- Sign-up tab gets Confirm password (same as /reset): live mismatch hint + Create account disabled; `signUp` refuses a mismatch server-side and strips `confirm` before `signUpEmail` (else better-auth could store it on the user). E2E: client state + Enter blocked, full sign-up (no `confirm` in user/account docs), mismatch via requestSubmit and no-JS POST refused (no user, no email), login tab unaffected, 375px light/dark.
+
 ### 2026-12-20 — reset: confirm password (Claude, via 1 agent)
 
 - `/reset` has a Confirm password field: live "Passwords don't match" + submit disabled while it differs; `resetPassword` refuses a mismatch server-side (`invalid(issue.confirm)`) before touching the token. E2E: client state, matching reset, mismatch via `requestSubmit` and no-JS POST refused (hash + token unchanged), bad token, 375px light/dark.
