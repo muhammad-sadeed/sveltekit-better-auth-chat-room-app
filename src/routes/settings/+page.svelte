@@ -88,7 +88,7 @@
 	}
 </script>
 
-<svelte:head><title>Settings · P2P Chat</title></svelte:head>
+<svelte:head><title>Settings · Burble</title></svelte:head>
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 

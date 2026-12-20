@@ -229,7 +229,7 @@
 </script>
 
 <svelte:head>
-	<title>Room {data.code} · P2P Chat</title>
+	<title>Room {data.code} · Burble</title>
 </svelte:head>
 
 {#snippet statusDot()}

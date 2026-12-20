@@ -70,15 +70,15 @@
 <svelte:head>
 	<link rel="icon" href={favicon} />
 	<meta name="description" content={SEO_DESCRIPTION} />
-	<meta property="og:site_name" content="P2P Chat" />
+	<meta property="og:site_name" content="Burble" />
 	<meta property="og:type" content="website" />
-	<meta property="og:title" content="P2P Chat · Private chat rooms, browser to browser" />
+	<meta property="og:title" content="Burble · Private chat rooms, browser to browser" />
 	<meta property="og:description" content={SEO_DESCRIPTION} />
 	<meta property="og:url" content={page.url.origin + page.url.pathname} />
 	<meta property="og:image" content={page.url.origin + '/og.png'} />
 	<meta property="og:image:width" content="1200" />
 	<meta property="og:image:height" content="630" />
-	<meta property="og:image:alt" content="P2P Chat: a room chat with a shareable code" />
+	<meta property="og:image:alt" content="Burble: a room chat with a shareable code" />
 	<meta name="twitter:card" content="summary_large_image" />
 	{#if PUBLIC_PATHS.includes(page.url.pathname)}
 		<link rel="canonical" href={page.url.origin + page.url.pathname} />

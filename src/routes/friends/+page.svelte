@@ -48,7 +48,7 @@
 	}
 </script>
 
-<svelte:head><title>Friends · P2P Chat</title></svelte:head>
+<svelte:head><title>Friends · Burble</title></svelte:head>
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 

@@ -77,7 +77,7 @@ jobs:
         run: |
           suffix=""
           if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then suffix="-debug-signed"; fi
-          name="P2P-Chat-${{ steps.version.outputs.version }}$suffix.apk"
+          name="Burble-${{ steps.version.outputs.version }}$suffix.apk"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$name"
           echo "path=$RUNNER_TEMP/$name" >> "$GITHUB_OUTPUT"
 

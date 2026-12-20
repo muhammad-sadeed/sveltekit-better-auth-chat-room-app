@@ -8,7 +8,8 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
-	import { LogOut, MessageCircle, Plus, LogIn, Users } from '@lucide/svelte';
+	import { LogOut, Plus, LogIn, Users } from '@lucide/svelte';
+	import Logo from '#lib/components/logo.svelte';
 	import { friends } from '#lib/social.remote.ts';
 	import RecentChats from '#lib/components/recent-chats.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
@@ -48,7 +49,7 @@
 	});
 </script>
 
-<svelte:head><title>P2P Chat</title></svelte:head>
+<svelte:head><title>Burble</title></svelte:head>
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
@@ -107,7 +108,7 @@
 			<nav
 				class="flex h-14 w-96 max-w-full items-center justify-between rounded-2xl border bg-background px-5 shadow-sm"
 			>
-				<MessageCircle class="size-5" />
+				<a href={resolve('/')} aria-label="burble home"><Logo class="size-6" /></a>
 
 				<a
 					href={resolve('/settings')}

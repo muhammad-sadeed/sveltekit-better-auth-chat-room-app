@@ -22,7 +22,7 @@ export async function GET({ url, cookies, request, getClientAddress }) {
 	// Only the native bubble sends this header (WebView.loadUrl extra headers). A plain link can't,
 	// so a stranger can't send someone a link that signs them in to the stranger's account.
 	if (request.headers.get('x-p2p-bubble') !== '1')
-		return fail(400, 'Open this from the P2P Chat app.');
+		return fail(400, 'Open this from the Burble app.');
 
 	const token = url.searchParams.get('token') ?? '';
 	const userId = HANDOFF_TOKEN.test(token) ? await consumeHandoff(token) : null;

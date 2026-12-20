@@ -1,4 +1,4 @@
-# P2P Chat
+# Burble
 
 Authenticated peer-to-peer chat rooms. The server handles sign-in and room codes; messages go browser-to-browser over WebRTC (trystero) and are never stored server-side.
 
