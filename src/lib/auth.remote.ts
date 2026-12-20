@@ -3,10 +3,11 @@ import { redirect, error, invalid } from '@sveltejs/kit';
 import { z } from 'zod';
 import { APIError } from 'better-auth/api';
 import { auth } from '#lib/server/auth.ts';
+import { db } from '#lib/server/mongo.ts';
 import { rooms } from '#lib/server/rooms.ts';
 import { deleteSocial } from '#lib/server/social.ts';
 import { safeImage } from '#lib/server/social-pure.ts';
-import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
+import { TOO_MANY, cooldown, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import { endVerification, mayVerify, startVerification } from '#lib/server/pending-verify.ts';
 
 /** User-safe message: better-auth's own errors pass through, anything else is logged and hidden. */
@@ -15,6 +16,10 @@ function authError(e: unknown, fallback: string) {
 	console.error(e);
 	return 'Something went wrong. Try again.';
 }
+
+/** Same response time whether or not the email has an account (the Resend call is awaited). */
+const padTo = (start: number, ms = 2000) =>
+	new Promise((r) => setTimeout(r, Math.max(0, start + ms - Date.now())));
 
 const verifyUrl = (email: string) => '/verify?email=' + encodeURIComponent(email);
 
@@ -56,6 +61,7 @@ export const signUp = form(
 	async (data) => {
 		if (await overLimit(`signup:ip:${getRequestEvent().getClientAddress()}`, 20, 3600))
 			return { error: TOO_MANY };
+		const start = Date.now();
 		try {
 			const ctx = await auth.$context;
 			const existing = await ctx.internalAdapter.findUserByEmail(data.email);
@@ -78,6 +84,7 @@ export const signUp = form(
 			// Never fall through to the success redirect on an unknown failure.
 			return { error: authError(caughtError, 'Sign-up failed') };
 		}
+		await padTo(start);
 		redirect(303, verifyUrl(data.email));
 	}
 );
@@ -151,15 +158,74 @@ export const verifyEmail = form(
 	}
 );
 
-/** Always `{ ok: true }`: never reveals whether the email has an account. */
+/** Always `{ ok: true }`, padded: never reveals whether the email has an account. */
 export const resendCode = command(z.object({ email: z.email() }), async ({ email }) => {
 	const ip = getRequestEvent().getClientAddress();
-	await rateLimit(`resend:${email.toLowerCase()}`, 1, 60);
 	await rateLimit(`resend:ip:${ip}`, 10, 3600);
+	if (!(await cooldown(`resend:${email.toLowerCase()}`, 60))) error(429, TOO_MANY);
+	const start = Date.now();
 	try {
 		await auth.api.sendVerificationOTP({ body: { email, type: 'email-verification' } });
 	} catch (e) {
 		console.error('resendCode failed:', e);
 	}
+	await padTo(start);
 	return { ok: true };
 });
+
+/** Always `{ ok: true }`, padded to a fixed time: never reveals whether the email has an account. */
+export const requestReset = command(z.object({ email: z.email() }), async ({ email }) => {
+	const start = Date.now();
+	const ip = getRequestEvent().getClientAddress();
+	const e = email.toLowerCase();
+	await rateLimit(`reset:ip:${ip}`, 10, 3600);
+	// Caps mail to one address (any IP). A stranger can use it up; links already sent keep working.
+	await rateLimit(`reset:email:${e}`, 30, 3600);
+	// Per IP+email, so a stranger requesting for your address can't hold your own cooldown.
+	if (!(await cooldown(`reset:${ip}:${e}`, 60))) error(429, TOO_MANY);
+	try {
+		await auth.api.requestPasswordReset({ body: { email } });
+	} catch (err) {
+		console.error('requestReset failed:', err);
+	}
+	await padTo(start);
+	return { ok: true };
+});
+
+export const resetPassword = form(
+	z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/), password: creds.shape.password }),
+	async ({ token, password }, issue) => {
+		if (await overLimit(`resetpw:ip:${getRequestEvent().getClientAddress()}`, 30, 600))
+			invalid(issue.password(TOO_MANY));
+		const expired = () =>
+			invalid(issue.password('This link is invalid or expired. Request a new one.'));
+		const ctx = await auth.$context;
+		// Read before the reset consumes the token: we need the email to sign in afterwards.
+		const v = await ctx.internalAdapter.findVerificationValue(`reset-password:${token}`);
+		const user =
+			v && v.expiresAt > new Date() ? await ctx.internalAdapter.findUserById(v.value) : null;
+		if (!user) return expired();
+		try {
+			// Sets the password (creates one for Google-only accounts), consumes the token and revokes
+			// every session (revokeSessionsOnPasswordReset).
+			await auth.api.resetPassword({ body: { token, newPassword: password } });
+		} catch (e) {
+			if (errCode(e) === 'INVALID_TOKEN' || errCode(e) === 'USER_NOT_FOUND') expired();
+			invalid(issue.password(authError(e, 'Could not reset password')));
+		}
+		try {
+			// Older links (e.g. requested by someone who had the inbox) must not undo this reset.
+			await db
+				.collection('verification')
+				.deleteMany({ identifier: /^reset-password:/, value: user.id });
+			// The link proved the inbox.
+			if (!user.emailVerified)
+				await ctx.internalAdapter.updateUser(user.id, { emailVerified: true });
+			await auth.api.signInEmail({ body: { email: user.email, password } });
+		} catch (e) {
+			console.error('sign-in after reset failed:', e);
+			redirect(303, '/login');
+		}
+		redirect(303, '/');
+	}
+);

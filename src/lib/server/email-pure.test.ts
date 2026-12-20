@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { codeEmail } from './email-pure.ts';
+import { codeEmail, resetEmail } from './email-pure.ts';
 
 test('code appears in subject, text and html', () => {
 	const m = codeEmail('123456');
@@ -13,4 +13,12 @@ test('non-digits never reach the html', () => {
 	expect(m.html).not.toContain('<script>');
 	expect(m.html).toContain('>112</p>');
 	expect(m.text).not.toContain('script');
+});
+
+test('reset link uses only the origin and a URL-safe token', () => {
+	const m = resetEmail('https://app.example/some/path?x=1', 'abc"><script>-_9');
+	expect(m.url).toBe('https://app.example/reset?token=abcscript-_9');
+	expect(m.html).toContain(`href="${m.url}"`);
+	expect(m.html).not.toContain('<script>');
+	expect(m.text).toContain(m.url);
 });

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -192,7 +193,15 @@
 								/>
 							</div>
 							<div class="grid gap-2">
-								<Label for="password">Password</Label>
+								<div class="flex items-center justify-between">
+									<Label for="password">Password</Label>
+									<a
+										href={resolve('/forgot')}
+										class="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+									>
+										Forgot password?
+									</a>
+								</div>
 								<Input
 									{...signIn.fields.password.as('password')}
 									id="password"

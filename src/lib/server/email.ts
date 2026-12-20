@@ -6,7 +6,7 @@ export async function sendEmail(m: { to: string; subject: string; text: string; 
 	if (!RESEND_API_KEY || !EMAIL_FROM) {
 		if (dev) {
 			console.log(
-				`[email] to=${m.to} code=${m.text.match(/\b\d{6}\b/)?.[0] ?? '-'} subject=${m.subject}`
+				`[email] to=${m.to} code=${m.text.match(/\b\d{6}\b/)?.[0] ?? '-'} link=${m.text.match(/https?:\/\/\S+/)?.[0] ?? '-'} subject=${m.subject}`
 			);
 			return;
 		}
