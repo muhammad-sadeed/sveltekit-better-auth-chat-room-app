@@ -66,6 +66,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-20 — BIMI logo for email inboxes (Claude)
+
+- `static/bimi.svg`: the mark as SVG Tiny PS (version 1.2, `baseProfile="tiny-ps"`, `<title>`, solid square `#171717` background, no opacity/arcs/scripts/external refs; opacity layers pre-blended to `#727272`/`#b6b6b6`). Regenerate by hand if the mark changes.
+- DNS (user does it): `_dmarc.runs-on.dev` → `v=DMARC1; p=quarantine; pct=100;` and TXT `default._bimi.site.runs-on.dev` → `v=BIMI1; l=https://<app>/bimi.svg;`. Yahoo/AOL/Fastmail show it; Gmail and Apple Mail also need a paid VMC/CMC certificate (`a=` tag).
+
 ### 2026-12-20 — brand: Burble, new mark, Figtree (Claude, via 2 agents)
 
 - Name "P2P Chat" → **Burble** (to talk in a bubbling, run-on way); wordmark lowercase `burble`. Titles, OG/manifest/JSON-LD, emails, error/maintenance pages, Electron window titles, Android `app_name` + overlay permission text, APK asset name (`Burble-<ver>.apk`), README.

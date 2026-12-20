@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg version="1.2" baseProfile="tiny-ps" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Burble</title>
+<rect width="512" height="512" fill="#171717"/>
+<rect x="113" y="113" width="187" height="187" rx="44" fill="#727272"/>
+<rect x="212" y="212" width="187" height="187" rx="44" fill="#b6b6b6"/>
+<path d="M212 256C212 231.7 231.7 212 256 212H300V256C300 280.3 280.3 300 256 300H212Z" fill="#fafafa"/>
+</svg>
