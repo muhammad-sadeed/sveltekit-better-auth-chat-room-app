@@ -99,7 +99,10 @@ export const auth = betterAuth({
 				throw new APIError('BAD_REQUEST', { message: 'Change your picture in Settings' });
 		})
 	},
-	trustedOrigins: dev ? [BETTER_AUTH_URL, 'http://localhost:5173'] : [BETTER_AUTH_URL],
+	// The old vercel.app address stays trusted: desktop/Android shells before v1.0.1 still load it.
+	trustedOrigins: dev
+		? [BETTER_AUTH_URL, 'http://localhost:5173']
+		: [BETTER_AUTH_URL, 'https://sveltekit-better-auth-chat-room-app.vercel.app'],
 	// Memory storage is per serverless instance; the DB is shared.
 	rateLimit: { storage: 'database' },
 	// Electron loads the hosted site first-party, so cookies never need to be cross-site.

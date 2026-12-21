@@ -68,6 +68,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-21 — domain: burble.runs-on.dev (Claude)
+
+- Site served at `https://burble.runs-on.dev` (runs-on.dev claim swapped `site` → `burble`; CNAME to the project's `*.vercel-dns-017.com`, `_vercel` TXT mirrored to `_vercel.runs-on.dev` by runs-on.dev). Email sends from `no-reply@burble.runs-on.dev` (Resend domain re-added; `EMAIL_FROM`, `BETTER_AUTH_URL` changed by the user in Vercel).
+- Electron `PROD_URL` and Android `appOrigin` → burble (needs a release). The old `vercel.app` address keeps working and stays in `trustedOrigins` for shells before v1.0.1 — don't redirect it until they've updated (Electron opens other origins externally). Google sign-in from the old address fails once `BETTER_AUTH_URL` is burble (OAuth state cookie is per-domain); email sign-in works.
+
 ### 2026-12-20 — instant calls/DMs (Nostr pokes), relays, cold start + speed (Claude, via 4 agents)
 
 - **Pokes**: each user listens on an ephemeral-kind Nostr subscription for topic `HMAC(secret, 'inbox:'+userId+':'+profiles.inboxSeed)`. Friend-gated mutations (startCall/acceptCall/endCall/sendDm, and dmThread when it advanced the read marker) return the friend's topic; the client publishes a content-free `{k:'call'|'dm'}` event (trystero's `createEvent`, throwaway key). Receivers only refetch authoritative queries (coalesced 2s/kind), so forged pokes can only cause refetches. Own topic comes from `incomingCall()` (re-listens on rotation); `removeFriend` rotates both seeds. Delivery check: self `ping` every 60s, no echo in 5s → treated as disconnected. Polls slow while connected (incomingCall 15s, callState 10s, DM thread 10s), fast otherwise; a failed/429 poll retries on the next fast tick. callq limit 120 → 300/min. Hidden tabs don't refresh the open thread (would mark read early).

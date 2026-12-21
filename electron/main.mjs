@@ -15,8 +15,7 @@ const DEV_URL = 'http://localhost:5173';
 // Production: the deployed web app IS the backend. The window loads it directly,
 // so all /api/auth, remote-function and OAuth callback traffic hits the hosted
 // SvelteKit server and no secrets are shipped inside the desktop bundle.
-const PROD_URL =
-	process.env.DESKTOP_APP_URL || 'https://sveltekit-better-auth-chat-room-app.vercel.app';
+const PROD_URL = process.env.DESKTOP_APP_URL || 'https://burble.runs-on.dev';
 
 // How often to look for a newer shell in the background. Web changes ship
 // instantly via Vercel; this only covers new Electron builds.
