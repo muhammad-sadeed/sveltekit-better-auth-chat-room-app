@@ -1,0 +1,53 @@
+export type FriendEntry = {
+	username: string;
+	name: string;
+	last: { text: string; mine: boolean; ts: number } | null;
+};
+export type FriendsSnapshot = {
+	friends: FriendEntry[];
+	incoming: FriendEntry[];
+	outgoing: FriendEntry[];
+};
+
+export type Notice =
+	| { kind: 'request'; username: string; name: string }
+	| { kind: 'accepted'; username: string; name: string }
+	| { kind: 'dm'; username: string; name: string; text: string };
+
+const PREVIEW = 80;
+
+/** Plain-text preview: control chars out (they're rendered as text, never HTML), cut at PREVIEW. */
+export function preview(text: string) {
+	// eslint-disable-next-line no-control-regex
+	const t = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+	return t.length > PREVIEW ? t.slice(0, PREVIEW - 1) + '…' : t;
+}
+
+/**
+ * What's new between two friends() results: requests that appeared, my requests that became
+ * friendships, and friends' messages newer than the old newest (not while their DM is open in a
+ * visible tab). People who disappeared (unfriended, declined) are never reported.
+ */
+export function diffFriends(
+	old: FriendsSnapshot,
+	cur: FriendsSnapshot,
+	ctx: { visible: boolean; openDm: string | null }
+): Notice[] {
+	const out: Notice[] = [];
+	const had = (list: FriendEntry[], u: string) => list.some((p) => p.username === u);
+	for (const p of cur.incoming)
+		if (!had(old.incoming, p.username) && !had(old.friends, p.username))
+			out.push({ kind: 'request', username: p.username, name: p.name });
+	for (const p of cur.friends) {
+		const before = old.friends.find((o) => o.username === p.username);
+		if (!before) {
+			if (had(old.outgoing, p.username))
+				out.push({ kind: 'accepted', username: p.username, name: p.name });
+			continue; // a brand new friendship has no "new message" to announce
+		}
+		if (!ctx.visible || ctx.openDm === p.username) continue;
+		if (p.last && !p.last.mine && p.last.ts > (before.last?.ts ?? 0))
+			out.push({ kind: 'dm', username: p.username, name: p.name, text: preview(p.last.text) });
+	}
+	return out;
+}

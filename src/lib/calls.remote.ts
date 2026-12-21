@@ -186,6 +186,25 @@ export const incomingCall = query(async () => {
 	return { inbox, ring: ring && (await ringFrom(ring)) };
 });
 
+/**
+ * Why did the ring from this friend disappear from my incoming list? 'missed' only if it ran out
+ * unanswered or the caller cancelled before anyone answered; answered/declined (on any of my
+ * devices), unfriended, and signed-out all give null, so no false "Missed call".
+ */
+export const ringOutcome = command(z.object({ username, startedAt: z.number() }), async (a) => {
+	const user = requireUser();
+	await rateLimit(`callq:${user.id}`, 300, 60);
+	const { pair } = await friendPair(user.id, a.username);
+	const doc = await calls.findOne({ _id: pair, to: user.id });
+	// Same ring (not a newer one from the same friend).
+	if (doc && doc.startedAt.getTime() === a.startedAt) {
+		if (doc.acceptedAt || doc.ended === 'declined') return null;
+		return doc.ended === 'ended' || doc.expiresAt <= new Date() ? 'missed' : null;
+	}
+	// Gone already (TTL): a ring that old ran out; younger ones were deleted by an unfriend.
+	return !doc && Date.now() - a.startedAt > RING_MS ? ('missed' as const) : null;
+});
+
 async function ringFrom(ring: { from: string; startedAt: Date }) {
 	const [names, profile] = await Promise.all([
 		namesOf([ring.from]),

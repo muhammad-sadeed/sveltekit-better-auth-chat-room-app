@@ -68,6 +68,16 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-22 — toasts + desktop home link (Claude, via 2 agents)
+
+- Own actions: friend request sent / accepted (Message action) / declined / cancelled / removed, username changed (skipped when `unchanged`). `errorMessage(e)` in `src/lib/errors.ts` for remote-function errors. addFriend/changeUsername `enhance` callbacks reset the form themselves and toast submit errors.
+- Global watcher `src/lib/notify.svelte.ts` (diff logic in `notify-pure.ts`, tested) diffs successive `friends()` snapshots: new incoming request (View), my request accepted (Message), new DM while not on that DM and tab visible (Reply; one toast per friend id). Baseline only from a fetch started after the watcher becomes active (no burst on load or account switch). Polls every 30s on pages that don't already poll `friends()`. Never toasts about being unfriended. Off on auth pages and `?overlay=1`.
+- Accept returns the requester's inbox topic (re-checked `areFriends`, as are sendDm/readPoke) → new `friend` poke → instant "accepted". Pending requests never get topics, so incoming requests arrive by polling (≤30s).
+- Missed call: when a ring vanishes, `ringOutcome` (friend-gated, `callq` limit) says whether it expired unanswered or the caller cancelled; answered/declined elsewhere, unfriended or signed out → no toast.
+- Offline toast after 2s offline (not on room pages, which have their own banner); "Back online" only if the offline toast showed.
+- Desktop sidebar header: Burble logo links home (DM page had no way back on md+); aside shell matches.
+- Verified: review (stale baseline, false missed-call, no-op username, form reset, double refresh, offline flapping, topic race — fixed) + E2E 14/14 + fix checks. Not run: ring expiry path (same server branch as cancel), leaving a room while offline.
+
 ### 2026-12-21 — release v1.0.1 (Claude)
 
 - Desktop + Android shells load `https://burble.runs-on.dev`. Users sign in once on the new domain.

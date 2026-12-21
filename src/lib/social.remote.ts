@@ -229,6 +229,13 @@ export const respondFriend = command(
 		friends().refresh();
 		if (!('modifiedCount' in res ? res.modifiedCount : res.deletedCount))
 			error(404, 'That request is gone');
+		// They're friends now, so handing over their poke topic is fine (the requester's tab refreshes
+		// at once). Never done for a pending request: non-friends get no topics, so incoming
+		// requests reach the receiver by polling only.
+		// Re-checked after the write: an unfriend in between rotated the topic, don't hand out a stale one.
+		const inbox =
+			accept && (await areFriends(user.id, other)) ? await topicOf(other).catch(() => null) : null;
+		return { inbox };
 	}
 );
 
@@ -288,7 +295,10 @@ export const dmThread = query(username, async (name) => {
 		 * This fetch marked new messages read: the client pokes the friend (their "Seen" updates now).
 		 * Only when something advanced, so two open threads can't poke each other back and forth.
 		 */
-		readPoke: advanced ? { inbox: await topicOf(other), at: newest!.getTime() } : null,
+		readPoke:
+			advanced && (await areFriends(user.id, other))
+				? { inbox: await topicOf(other), at: newest!.getTime() }
+				: null,
 		/** My messages at or before this time have been seen by the friend (read receipts). */
 		seenUpTo: pair?.read?.[other]?.getTime() ?? 0,
 		/** A live call between us; `incoming` = they're ringing me and nobody answered yet. */
@@ -319,8 +329,8 @@ export const sendDm = command(
 		}
 		await trimConversation(conv);
 		dmThread(name).refresh();
-		// The friend's poke inbox, so the client can tell their tabs right away.
-		return { inbox: await topicOf(other) };
+		// The friend's poke inbox, so the client can tell their tabs right away (still friends?).
+		return { inbox: (await areFriends(user.id, other)) ? await topicOf(other) : null };
 	}
 );
 

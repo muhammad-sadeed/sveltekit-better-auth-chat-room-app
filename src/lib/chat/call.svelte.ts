@@ -6,6 +6,7 @@ import {
 	callTicket,
 	endCall,
 	incomingCall,
+	ringOutcome,
 	startCall
 } from '#lib/calls.remote.ts';
 import { dmThread, friends } from '#lib/social.remote.ts';
@@ -43,6 +44,8 @@ class CallManager {
 	connectedAt = $state<number | null>(null);
 	/** Newest unanswered ring for me (root layout polls it). */
 	incoming = $state<Incoming | null>(null);
+	/** Called when a ring disappears without me answering or declining (caller gave up or it expired). */
+	onMissed: ((from: Incoming) => void) | null = null;
 	room = $state.raw<Room | null>(null);
 
 	#timers: ReturnType<typeof setTimeout>[] = [];
@@ -239,7 +242,16 @@ class CallManager {
 			if (!poked && document.visibilityState !== 'visible') return;
 			try {
 				await q.refresh();
+				const prev = this.incoming;
 				this.incoming = q.current?.ring ?? null;
+				// accept()/decline() clear `incoming` themselves; for any other vanish the server says why
+				// (answered/declined elsewhere, unfriended and sign-out are not "missed").
+				if (prev && !this.incoming && this.friend?.username !== prev.username) {
+					const mine = this.#own;
+					ringOutcome({ username: prev.username, startedAt: prev.startedAt })
+						.then((r) => r === 'missed' && !skip() && mine === this.#own && this.onMissed?.(prev))
+						.catch(() => {});
+				}
 				this.#own = q.current?.inbox ?? null; // signed out: null; rotated (unfriend): the new one
 			} catch {
 				return false; // network blip or 429: keep the last value, retry on the next tick

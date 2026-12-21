@@ -1,7 +1,11 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/errors.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { ArrowLeft, Check, Flag, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { inbox } from '#lib/chat/inbox.svelte.ts';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -21,6 +25,29 @@
 		removeFriend
 	} from '#lib/social.remote.ts';
 
+	type Person = { username: string; name: string };
+	const accept = (p: Person) =>
+		run(respondFriend({ username: p.username, accept: true }), (r) => {
+			void inbox.poke(r?.inbox, 'friend'); // the requester's tab shows "accepted" at once
+			toast.success(`You're now friends with ${p.name}`, {
+				duration: 8000,
+				action: {
+					label: 'Message',
+					onClick: () => void goto(resolve('/dm/[username]', { username: p.username }))
+				}
+			});
+		});
+	const decline = (p: Person) =>
+		run(respondFriend({ username: p.username, accept: false }), () =>
+			toast.success('Request declined')
+		);
+	const cancel = (p: Person) =>
+		run(respondFriend({ username: p.username, accept: false }), () =>
+			toast.success('Request cancelled')
+		);
+	const remove = (p: Person) =>
+		run(removeFriend(p.username), () => toast.success(`Removed ${p.name} from friends`));
+
 	let report: ReportDialog | undefined = $state();
 
 	// New messages and requests show up without a reload (no push channel; poll while visible).
@@ -39,12 +66,12 @@
 		};
 	});
 
-	/** Runs a command, showing its error as a toast instead of the error page. */
-	async function run(p: Promise<unknown>) {
+	/** Runs a command, showing its error as a toast instead of the error page. `done` runs on success. */
+	async function run<T>(p: Promise<T>, done?: (r: T) => void) {
 		try {
-			await p;
+			done?.(await p);
 		} catch (e) {
-			toast.error((e as { body?: { message?: string } })?.body?.message ?? 'Something went wrong');
+			toast.error(errorMessage(e));
 		}
 	}
 </script>
@@ -111,7 +138,26 @@
 			</p>
 
 			<Card.Root>
-				<form {...addFriend} class="flex flex-col gap-3 px-6">
+				<form
+					{...addFriend.enhance(async ({ element, submit }) => {
+						const to = addFriend.fields.username.value();
+						let ok = false;
+						try {
+							ok = await submit();
+						} catch (e) {
+							toast.error(errorMessage(e));
+						}
+						if (!ok) return;
+						toast.success(
+							addFriend.result?.ok === 'Request sent'
+								? `Friend request sent to @${to}`
+								: `You're now friends with @${to}`
+						);
+						await tick(); // the default enhance behavior: clear the input
+						if (element.isConnected) HTMLFormElement.prototype.reset.call(element);
+					})}
+					class="flex flex-col gap-3 px-6"
+				>
 					<Label for="add">Add a friend</Label>
 					<div class="flex gap-2">
 						<Input
@@ -130,9 +176,6 @@
 					{#each addFriend.fields.username.issues() ?? [] as issue (issue.message)}
 						<p class="text-sm text-destructive">{issue.message}</p>
 					{/each}
-					{#if addFriend.result?.ok}
-						<p class="text-sm text-muted-foreground">{addFriend.result.ok}</p>
-					{/if}
 				</form>
 			</Card.Root>
 
@@ -142,10 +185,7 @@
 					{#each list.incoming as p (p.username)}
 						<div class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
 							{@render person(p)}
-							<Button
-								size="sm"
-								onclick={() => run(respondFriend({ username: p.username, accept: true }))}
-							>
+							<Button size="sm" onclick={() => accept(p)}>
 								<Check />
 								Accept
 							</Button>
@@ -154,7 +194,7 @@
 								variant="ghost"
 								aria-label="Decline"
 								title="Decline"
-								onclick={() => run(respondFriend({ username: p.username, accept: false }))}
+								onclick={() => decline(p)}
 							>
 								<X />
 							</Button>
@@ -204,7 +244,7 @@
 							title="Remove friend (deletes your messages)"
 							onclick={() =>
 								confirm(`Remove @${p.username}? Your messages with them are deleted too.`) &&
-								run(removeFriend(p.username))}
+								remove(p)}
 						>
 							<UserMinus />
 						</Button>
@@ -226,7 +266,7 @@
 								size="sm"
 								variant="ghost"
 								class="text-muted-foreground"
-								onclick={() => run(respondFriend({ username: p.username, accept: false }))}
+								onclick={() => cancel(p)}
 							>
 								Cancel
 							</Button>
