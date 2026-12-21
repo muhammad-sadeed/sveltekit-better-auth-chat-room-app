@@ -45,7 +45,7 @@ bun run electron:start
 bun run electron:dist
 ```
 
-The loaded URL defaults to `https://sveltekit-better-auth-chat-room-app.vercel.app` and can be overridden with the `DESKTOP_APP_URL` environment variable.
+The loaded URL defaults to `https://burble.runs-on.dev` and can be overridden with the `DESKTOP_APP_URL` environment variable.
 
 ### Packaging
 
