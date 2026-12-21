@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { errorMessage } from '#lib/errors.ts';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -45,9 +46,7 @@
 			toast.success('Report sent');
 			dialog?.close();
 		} catch (err) {
-			toast.error(
-				(err as { body?: { message?: string } })?.body?.message ?? "Couldn't send the report"
-			);
+			toast.error(errorMessage(err, "Couldn't send the report"));
 		} finally {
 			sending = false;
 		}

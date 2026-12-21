@@ -36,6 +36,7 @@ describe('parsePoke', () => {
 	test('reads call/dm pokes for my topic and subscription', () => {
 		expect(parsePoke(ev('{"k":"call"}'), 'sub', T)).toBe('call');
 		expect(parsePoke(ev('{"k":"dm"}'), 'sub', T)).toBe('dm');
+		expect(parsePoke(ev('{"k":"friend"}'), 'sub', T)).toBe('friend');
 		expect(parsePoke(ev('{"k":"ping"}'), 'sub', T)).toBe('ping');
 	});
 	test('ignores everything else', () => {

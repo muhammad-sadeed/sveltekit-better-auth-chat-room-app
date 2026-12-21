@@ -31,11 +31,13 @@ class Inbox {
 	#handlers: Record<PokeKind, Set<() => void>> = {
 		call: new Set(),
 		dm: new Set(),
+		friend: new Set(),
 		ping: new Set()
 	};
 	#fire: Record<PokeKind, () => void> = {
 		call: coalesce(() => this.#handlers.call.forEach((f) => f()), COALESCE_MS),
 		dm: coalesce(() => this.#handlers.dm.forEach((f) => f()), COALESCE_MS),
+		friend: coalesce(() => this.#handlers.friend.forEach((f) => f()), COALESCE_MS),
 		ping: () => {}
 	};
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Search, UserPlus, UserRoundCheck } from '@lucide/svelte';
+	import Logo from '#lib/components/logo.svelte';
 	import Avatar from '#lib/components/avatar.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { friends } from '#lib/social.remote.ts';
@@ -54,8 +55,14 @@
 </script>
 
 <nav aria-label="Chats" class="flex h-full min-h-0 flex-col">
-	<div class="flex items-center justify-between px-4 pt-4 pb-2">
-		<h2 class="text-lg font-semibold tracking-tight">Chats</h2>
+	<div class="flex items-center justify-between px-4 pt-4">
+		<a
+			href={resolve('/')}
+			aria-label="Home"
+			class="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+		>
+			<Logo wordmark />
+		</a>
 		<a
 			href={resolve('/friends')}
 			aria-label="Add friend"
@@ -65,6 +72,7 @@
 			<UserPlus class="size-4.5" />
 		</a>
 	</div>
+	<h2 class="px-4 pt-3 pb-2 text-lg font-semibold tracking-tight">Chats</h2>
 
 	{#if incoming > 0}
 		<a

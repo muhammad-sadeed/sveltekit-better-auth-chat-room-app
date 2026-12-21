@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/errors.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
@@ -101,9 +102,7 @@
 			void inbox.poke(sent.inbox, 'dm');
 		} catch (err) {
 			if (!text) text = t; // give the text back so it isn't lost
-			toast.error(
-				(err as { body?: { message?: string } })?.body?.message ?? "Couldn't send that message"
-			);
+			toast.error(errorMessage(err, "Couldn't send that message"));
 		}
 	}
 

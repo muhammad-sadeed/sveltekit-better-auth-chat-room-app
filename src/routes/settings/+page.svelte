@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/errors.ts';
+	import { tick } from 'svelte';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { ArrowLeft, ImageUp, Trash2 } from '@lucide/svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
@@ -82,7 +84,7 @@
 			await Promise.all([myProfile().refresh(), getUser().refresh()]);
 			toast.success('Profile picture removed');
 		} catch (e) {
-			toast.error((e as { body?: { message?: string } })?.body?.message ?? 'Something went wrong');
+			toast.error(errorMessage(e));
 		} finally {
 			removing = false;
 		}
@@ -149,9 +151,7 @@
 							await Promise.all([myProfile().refresh(), getUser().refresh()]);
 							toast.success('Profile picture updated');
 						} catch (e) {
-							toast.error(
-								(e as { body?: { message?: string } })?.body?.message ?? "Couldn't upload that"
-							);
+							toast.error(errorMessage(e, "Couldn't upload that"));
 						} finally {
 							if (fileInput) fileInput.value = '';
 						}
@@ -178,7 +178,22 @@
 
 		<Card.Root>
 			{#if me.username}
-				<form {...changeUsername} class="flex flex-col gap-6">
+				<form
+					{...changeUsername.enhance(async ({ element, submit }) => {
+						let ok = false;
+						try {
+							ok = await submit();
+						} catch (e) {
+							toast.error(errorMessage(e));
+						}
+						if (!ok) return;
+						const r = changeUsername.result;
+						if (r && !r.unchanged) toast.success(`Username changed to @${r.username}`);
+						await tick();
+						if (element.isConnected) HTMLFormElement.prototype.reset.call(element);
+					})}
+					class="flex flex-col gap-6"
+				>
 					<Card.Header>
 						<Card.Title>Username</Card.Title>
 						<Card.Description>
@@ -244,9 +259,7 @@
 						reportBug.fields.details.set('');
 						toast.success('Thanks — we got your report');
 					} catch (e) {
-						toast.error(
-							(e as { body?: { message?: string } })?.body?.message ?? "Couldn't send the report"
-						);
+						toast.error(errorMessage(e, "Couldn't send the report"));
 					}
 				})}
 				class="flex flex-col gap-6"

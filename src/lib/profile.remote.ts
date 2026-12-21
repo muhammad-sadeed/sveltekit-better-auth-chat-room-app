@@ -85,7 +85,7 @@ export const changeUsername = form(z.object({ username }), async ({ username }, 
 	const user = requireUser();
 	const current = (await profiles.findOne({ _id: user.id }))?.username;
 	if (!current) invalid(issue.username('Choose a username first'));
-	if (current === username) return;
+	if (current === username) return { username, unchanged: true };
 	// Probing names is cheap, so cap attempts separately from the (stricter) rename limit.
 	if (await overLimit(`username:${user.id}`, 10, 3600)) invalid(issue.username(TOO_MANY));
 	if (RESERVED.has(username) || (await heldByOther(username, user.id)))
@@ -124,4 +124,5 @@ export const changeUsername = form(z.object({ username }), async ({ username }, 
 	myUsername().refresh();
 	myProfile().refresh();
 	friends().refresh();
+	return { username, unchanged: false };
 });

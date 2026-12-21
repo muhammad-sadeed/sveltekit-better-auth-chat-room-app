@@ -19,7 +19,7 @@ export const RELAYS = [
 export const INBOX_RELAYS = RELAYS.slice(0, 3);
 
 /** `ping`: my own delivery check (see inbox.svelte.ts), ignored otherwise. */
-export type PokeKind = 'call' | 'dm' | 'ping';
+export type PokeKind = 'call' | 'dm' | 'friend' | 'ping';
 
 /** Event kind for a topic: same formula as @trystero-p2p/nostr (20000–29999, ephemeral: not stored). */
 export const topicKind = (topic: string) =>
@@ -48,7 +48,7 @@ export function parsePoke(raw: unknown, subId: string, topic: string): PokeKind 
 	if (typeof ev.content !== 'string') return null;
 	try {
 		const k = (JSON.parse(ev.content) as { k?: unknown })?.k;
-		return k === 'call' || k === 'dm' || k === 'ping' ? k : null;
+		return k === 'call' || k === 'dm' || k === 'friend' || k === 'ping' ? k : null;
 	} catch {
 		return null;
 	}

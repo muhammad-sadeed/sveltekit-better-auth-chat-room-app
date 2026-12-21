@@ -6,6 +6,8 @@
 	import { Toaster, toast } from '@yusufceng1z/ding-svelte';
 	import DesktopUpdate from '#lib/components/desktop-update.svelte';
 	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
+	import Logo from '#lib/components/logo.svelte';
 	import { X } from '@lucide/svelte';
 	import { onNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
@@ -14,6 +16,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { heartbeat } from '#lib/social.remote.ts';
 	import { call } from '#lib/chat/call.svelte.ts';
+	import { watchNotifications } from '#lib/notify.svelte.ts';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -54,6 +57,43 @@
 		page.url.searchParams.has('overlay') || NO_CALLS.includes(page.url.pathname)
 	);
 	onMount(() => call.watch(() => callsOff));
+	// Friend requests, new DMs and missed calls as toasts (same pages as calls; one watcher per tab).
+	onMount(() => watchNotifications(() => callsOff));
+
+	// Connectivity. Rooms show their own offline status, so no toast there (shown after leaving, if
+	// still offline). Offline shorter than 2s (flapping) shows nothing; "Back online" only follows a
+	// shown "You're offline".
+	let offline = $state(false);
+	let offlineShown = false;
+	onMount(() => {
+		offline = !navigator.onLine;
+		const down = () => (offline = true);
+		const up = () => {
+			offline = false;
+			if (!offlineShown) return;
+			offlineShown = false;
+			toast.dismiss('offline');
+			toast.success('Back online', { id: 'online' });
+		};
+		addEventListener('offline', down);
+		addEventListener('online', up);
+		return () => {
+			removeEventListener('offline', down);
+			removeEventListener('online', up);
+		};
+	});
+	$effect(() => {
+		if (!offline || page.route.id === '/room/[code]') return;
+		const t = setTimeout(() => {
+			offlineShown = true;
+			toast.warning("You're offline", {
+				id: 'offline',
+				duration: 0,
+				description: 'Waiting for the network'
+			});
+		}, 2000);
+		return () => clearTimeout(t);
+	});
 
 	// Presence for friends' online dots: ping while this tab is visible (no-op when signed out).
 	onMount(() => {
@@ -140,7 +180,11 @@
 		<div class="md:flex md:min-h-0 md:flex-1">
 			<aside class="hidden w-75 shrink-0 border-r bg-card md:block">
 				{#snippet sidebarSkeleton()}
-					<h2 class="px-4 pt-4 pb-2 text-lg font-semibold tracking-tight">Chats</h2>
+					<div class="box-content flex h-8 items-center justify-between px-4 pt-4">
+						<a href={resolve('/')} aria-label="Home"><Logo wordmark /></a>
+						<span class="size-8"></span>
+					</div>
+					<h2 class="px-4 pt-3 pb-2 text-lg font-semibold tracking-tight">Chats</h2>
 					{#each [0, 1, 2, 3] as i (i)}
 						<div class="flex items-center gap-3 px-4 py-2.5">
 							<Skeleton class="size-10 rounded-full" />
