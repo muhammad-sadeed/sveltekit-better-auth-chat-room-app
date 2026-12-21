@@ -68,6 +68,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-21 — release v1.0.1 (Claude)
+
+- Desktop + Android shells load `https://burble.runs-on.dev`. Users sign in once on the new domain.
+
 ### 2026-12-21 — domain: burble.runs-on.dev (Claude)
 
 - Site served at `https://burble.runs-on.dev` (runs-on.dev claim swapped `site` → `burble`; CNAME to the project's `*.vercel-dns-017.com`, `_vercel` TXT mirrored to `_vercel.runs-on.dev` by runs-on.dev). Email sends from `no-reply@burble.runs-on.dev` (Resend domain re-added; `EMAIL_FROM`, `BETTER_AUTH_URL` changed by the user in Vercel).
