@@ -68,6 +68,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-22 — Admin button on home (Claude)
+
+- Admins get a shield button to `/admin` right of the home nav (`admin` flag from `+page.server.ts`; `/admin` and its functions still check on their own). On phones the admin's name is hidden in the nav to make room; long names truncate.
+
 ### 2026-12-22 — fix: admin sign-in during maintenance (Claude)
 
 - Signing in on `/login` while still signed in to a non-admin account got a 503 in maintenance mode (only signed-out sign-in worked). The forms of the pages that stay up (`OPEN_REMOTE` in `hooks.server.ts`) are now exempt.

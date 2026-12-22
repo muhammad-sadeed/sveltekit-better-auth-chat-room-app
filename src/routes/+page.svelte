@@ -10,7 +10,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
-	import { LogOut, Plus, LogIn, Users } from '@lucide/svelte';
+	import { LogOut, Plus, LogIn, Shield, Users } from '@lucide/svelte';
 	import Logo from '#lib/components/logo.svelte';
 	import { friends } from '#lib/social.remote.ts';
 	import RecentChats from '#lib/components/recent-chats.svelte';
@@ -20,6 +20,8 @@
 	import { replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { MediaQuery } from 'svelte/reactivity';
+
+	let { data } = $props();
 
 	// Keep unread counts and previews fresh while the tab is visible. On desktop the sidebar polls instead.
 	const desktop = new MediaQuery('(min-width: 768px)');
@@ -108,9 +110,9 @@
 	{/snippet}
 
 	<div class="flex min-h-screen flex-col">
-		<header class="flex justify-center px-6 py-3">
+		<header class="flex items-center justify-center gap-2 px-6 py-3">
 			<nav
-				class="flex h-14 w-96 max-w-full items-center justify-between rounded-2xl border bg-background px-5 shadow-sm"
+				class="flex h-14 w-96 min-w-0 items-center justify-between gap-2 rounded-2xl border bg-background px-5 shadow-sm"
 			>
 				<a
 					href={resolve('/')}
@@ -123,10 +125,13 @@
 					href={resolve('/settings')}
 					aria-label="Settings"
 					title="Settings"
-					class="flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+					class="flex min-w-0 items-center gap-2.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
 				>
 					<Avatar name={(await getUser()).name} image={(await getUser()).image} class="size-7" />
-					<span class="text-sm font-medium">{(await getUser()).name}</span>
+					<!-- No room next to the Admin button on phones -->
+					<span class={['truncate text-sm font-medium', data.admin && 'max-sm:hidden']}
+						>{(await getUser()).name}</span
+					>
 				</a>
 
 				<div class="flex items-center gap-2">
@@ -176,6 +181,18 @@
 					</form>
 				</div>
 			</nav>
+			{#if data.admin}
+				<Button
+					href="/admin"
+					aria-label="Admin"
+					title="Admin"
+					variant="outline"
+					size="icon"
+					class="size-14 shrink-0 rounded-2xl bg-background shadow-sm"
+				>
+					<Shield class="size-5" />
+				</Button>
+			{/if}
 		</header>
 
 		<main
