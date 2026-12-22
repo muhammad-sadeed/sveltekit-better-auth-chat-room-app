@@ -27,8 +27,8 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 ## Layout
 
 - `src/lib/auth.remote.ts`, `src/lib/rooms.remote.ts` — remote functions (forms/queries)
-- `src/lib/server/` — auth, mongo client, rooms collection (`{ _id: code, ownerId, createdAt }`)
-- `src/routes/room/[code]/+page.server.ts` — checks room exists (and bumps `lastUsedAt`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
+- `src/lib/server/` — auth, mongo client, rooms collection (`{ _id: code, ownerId, createdAt, lastUsedAt, expiresAt }`)
+- `src/routes/room/[code]/+page.server.ts` — checks room exists (and marks it in use, `touchRoom`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
 - `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
 - `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
 - `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
@@ -68,6 +68,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-22 — empty rooms delete themselves after 30 minutes (Claude, via 2 agents)
+
+- Rooms get `expiresAt` (now + 30 min, TTL index), set on create/join/open and by `roomCheckIn`, which every open room page sends each 5 min and when the tab becomes visible/online again. Nobody in the room → no check-ins → deleted 25–31 min after the last person leaves.
+- Rooms without `expiresAt` (made before this) keep the 30-day `lastUsedAt` rule until next opened, so the deploy deletes nothing.
+- `roomCheckIn` never recreates a room (would undo an admin delete) and is in `OPEN_REMOTE`: blocked in maintenance, it would let occupied rooms expire.
+- Room gone while people are still in it (device slept, admin delete): the P2P chat goes on, a notice says nobody can join or come back; pop-out, bubble and copy code are hidden (they'd reload into a 404).
+- Verified: review + E2E on memory DB (real TTL deletion, old rooms, maintenance, two peers after deletion, overlay, 375/1280 light/dark). Not verified: real Electron/Android, a device actually sleeping.
+- Known: a phone that suspends the tab for 30+ min counts as having left; tabs from before the deploy don't check in; closing a gone room's desktop pop-out lands on "Room not found" (needs a shell change).
 
 ### 2026-12-22 — reactions, typing dots, speaking glow, sounds (Claude, via 3 agents)
 

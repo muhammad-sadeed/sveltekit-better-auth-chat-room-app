@@ -100,7 +100,11 @@ const esc = (s: string) =>
 		(c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
 	);
 
-/** The forms of the pages that stay up: an admin may still be signed in to a non-admin account there. */
+/**
+ * Remote functions that stay callable: the forms of the pages that stay up (an admin may still be signed in
+ * to a non-admin account there), and `roomCheckIn`, or rooms with people in them would be deleted as empty
+ * (it checks for a signed-in user itself).
+ */
 const OPEN_REMOTE = new Set([
 	'signOut',
 	'signIn',
@@ -108,7 +112,8 @@ const OPEN_REMOTE = new Set([
 	'verifyEmail',
 	'resendCode',
 	'requestReset',
-	'resetPassword'
+	'resetPassword',
+	'roomCheckIn'
 ]);
 
 /**

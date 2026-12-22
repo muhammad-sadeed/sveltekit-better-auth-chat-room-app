@@ -1,7 +1,7 @@
 import { command, form, getRequestEvent } from '$app/server';
 import { error, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
+import { roomInUse, rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
 
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import { ROOM_CODE } from '#lib/server/rooms.ts';
@@ -28,8 +28,12 @@ export const createRoom = form('unchecked', async () => {
 	for (let i = 0; i < 5 && !code; i++) {
 		const candidate = makeCode();
 		try {
-			const now = new Date();
-			await rooms.insertOne({ _id: candidate, ownerId: user.id, createdAt: now, lastUsedAt: now });
+			await rooms.insertOne({
+				_id: candidate,
+				ownerId: user.id,
+				createdAt: new Date(),
+				...roomInUse()
+			});
 			code = candidate;
 		} catch (e: unknown) {
 			if (!(e && typeof e === 'object' && 'code' in e && e.code === 11000)) throw e; // 11000 = duplicate key, retry
@@ -46,6 +50,19 @@ export const joinRoom = form(
 		if (await overLimit(`join:${user.id}`, 30, 600)) return { error: TOO_MANY };
 		if (!(await touchRoom(code))) return { error: 'Room not found' };
 		redirect(303, `/room/${code}`);
+	}
+);
+
+/**
+ * Sent by an open room page so the room isn't deleted as empty. False once the room is gone;
+ * never recreates it.
+ */
+export const roomCheckIn = command(
+	z.object({ code: z.string().regex(ROOM_CODE) }),
+	async ({ code }) => {
+		const user = requireUser();
+		await rateLimit(`checkin:${user.id}`, 60, 600);
+		return touchRoom(code);
 	}
 );
 

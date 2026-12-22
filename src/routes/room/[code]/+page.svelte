@@ -17,7 +17,8 @@
 		RotateCw,
 		SmilePlus,
 		ImagePlus,
-		SendHorizontal
+		SendHorizontal,
+		X
 	} from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
 	import { IMAGE_TYPES, REACTIONS, typingLabel, type Reaction } from '#lib/chat/protocol.ts';
@@ -32,7 +33,7 @@
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import { selfId } from 'trystero';
 	import { Room, MAX_TEXT, type ChatMessage } from '#lib/chat/room.svelte.ts';
-	import { mintHandoff, roomTicket } from '#lib/rooms.remote.ts';
+	import { mintHandoff, roomCheckIn, roomTicket } from '#lib/rooms.remote.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { isAndroidApp } from '#lib/android.ts';
@@ -44,6 +45,7 @@
 	let room: Room | undefined = $state.raw();
 	let text = $state('');
 	let failed = $state(false);
+	let roomGone = $state(false);
 	let online = $state(true);
 	let hadPeers = $state(false);
 	let copied = $state(false);
@@ -167,6 +169,35 @@
 					.catch(() => {}),
 			12 * 3600 * 1000
 		);
+		// The room is deleted after 30 minutes without a check-in from an open page.
+		const code = data.code;
+		let checkedAt = Date.now(); // last success; loading the page counted as one
+		let checking = false;
+		const checkIn = () => {
+			if (checking) return;
+			checking = true;
+			roomCheckIn({ code })
+				.then((exists) => {
+					checkedAt = Date.now();
+					if (exists) return;
+					roomGone = true;
+					stopCheckIns();
+				})
+				.catch(() => {}) // the next one retries
+				.finally(() => (checking = false));
+		};
+		// Timers stall while a device sleeps, so also check in on return (at most once a minute).
+		const onReturn = () => {
+			if (document.visibilityState === 'visible' && Date.now() - checkedAt >= 60_000) checkIn();
+		};
+		const checkInTimer = setInterval(checkIn, 5 * 60 * 1000);
+		document.addEventListener('visibilitychange', onReturn);
+		addEventListener('online', onReturn);
+		const stopCheckIns = () => {
+			clearInterval(checkInTimer);
+			document.removeEventListener('visibilitychange', onReturn);
+			removeEventListener('online', onReturn);
+		};
 		online = navigator.onLine;
 		const setOnline = () => (online = navigator.onLine);
 		addEventListener('online', setOnline);
@@ -174,6 +205,7 @@
 		return () => {
 			closed = true;
 			clearInterval(refresh);
+			stopCheckIns();
 			removeEventListener('online', setOnline);
 			removeEventListener('offline', setOnline);
 			document.documentElement.classList.remove('overlay');
@@ -247,6 +279,7 @@
 		if (!online) return { tone: 'error', label: 'Offline, waiting for the network' };
 		if (peerCount > 0)
 			return { tone: 'live', label: `${peerCount} ${peerCount === 1 ? 'person' : 'people'} here` };
+		if (roomGone) return { tone: 'idle', label: 'Room closed' };
 		if (hadPeers) return { tone: 'idle', label: 'Everyone left. Waiting for peers' };
 		return { tone: 'idle', label: 'Waiting for others to join' };
 	});
@@ -331,7 +364,18 @@
 					<span class="sr-only" role="status">{status.label}</span>
 				</span>
 				<!-- The Android bubble has its own native controls. -->
-				{#if canExpand}
+				{#if canExpand && roomGone}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						class="text-muted-foreground [-webkit-app-region:no-drag]"
+						onclick={() => window.desktop?.overlay?.close([])}
+						title="Close chat"
+						aria-label="Close chat"
+					>
+						<X />
+					</Button>
+				{:else if canExpand}
 					<Button
 						variant="ghost"
 						size="icon-xs"
@@ -347,24 +391,30 @@
 		{:else}
 			<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
 				<div class="flex min-w-0 flex-col gap-1">
-					<button
-						type="button"
-						onclick={copyCode}
-						title="Copy room code"
-						class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
-					>
+					{#if roomGone}
 						<span class="font-mono text-base font-medium tracking-wider tabular-nums">
 							{prettyCode}
 						</span>
-						<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
-							{#if copied}
-								<Check class="absolute inset-0 size-4" />
-							{:else}
-								<Copy class="absolute inset-0 size-4" />
-							{/if}
-						</span>
-						<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
-					</button>
+					{:else}
+						<button
+							type="button"
+							onclick={copyCode}
+							title="Copy room code"
+							class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+						>
+							<span class="font-mono text-base font-medium tracking-wider tabular-nums">
+								{prettyCode}
+							</span>
+							<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
+								{#if copied}
+									<Check class="absolute inset-0 size-4" />
+								{:else}
+									<Copy class="absolute inset-0 size-4" />
+								{/if}
+							</span>
+							<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
+						</button>
+					{/if}
 					<p
 						class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
 						title={peerNames}
@@ -412,7 +462,7 @@
 							Join voice
 						</Button>
 					{/if}
-					{#if canPopOut || canBubble}
+					{#if (canPopOut || canBubble) && !roomGone}
 						<Button
 							variant="ghost"
 							size="icon-sm"
@@ -456,6 +506,13 @@
 					{/each}
 				</p>
 			{/if}
+		{/if}
+
+		{#if roomGone}
+			<p class="border-b bg-muted px-4 py-2 text-sm text-muted-foreground" role="alert">
+				This room has closed. You can keep chatting, but nobody new can join, and you can't come
+				back if you leave.
+			</p>
 		{/if}
 
 		<MessageScroller.Provider autoScroll>
@@ -600,15 +657,15 @@
 										<MessagesSquare class="size-5" />
 									</span>
 									<div class="flex flex-col gap-1">
-										<p class="font-medium">No messages yet</p>
-										{#if !overlay}
+										<p class="font-medium">{roomGone ? 'No messages' : 'No messages yet'}</p>
+										{#if !overlay && !roomGone}
 											<p class="text-sm text-muted-foreground">
 												Share <span class="font-mono text-foreground">{prettyCode}</span> so others can
 												join. Messages go straight between browsers and aren't stored.
 											</p>
 										{/if}
 									</div>
-									{#if !overlay}
+									{#if !overlay && !roomGone}
 										<Button variant="outline" size="sm" onclick={copyCode}>
 											{#if copied}<Check />{:else}<Copy />{/if}
 											{copied ? 'Copied' : 'Copy code'}
