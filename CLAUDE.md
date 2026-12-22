@@ -69,6 +69,14 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-22 — replies and @mentions in rooms (Claude, via 2 agents)
+
+- **Reply**: optional `re` (message id) on chat, image metadata and history; no new trystero action, old tabs ignore it. The quote (`message-quote.svelte`) is always looked up in my own list — never accept quoted text or an author from a peer. Not found → "Message not available". Click jumps to the original.
+- **Mention**: `@` in the composer suggests verified people in the room (`mentionAt`, `splitMentions`, `mentions` in `protocol.ts`; max 20 highlighted per message). Messages that mention me or answer mine get an emerald border; while the tab is hidden the title says "@sara mentioned you" / "replied to you" (live messages from verified peers only).
+- Relayed history names that aren't a valid `@username` show as "Unverified peer"; quotes of relayed messages say "· earlier". `mergeMessages` also dedupes ids within one batch (first wins).
+- Verified: review (8 findings, fixed) + E2E on memory DB with an in-process relay (reply, mention, keyboard/click, late joiner, pop-out snapshot/seed with a stubbed `window.desktop`, old client both ways before the last fixes). Not verified: real Electron pop-out, phone keyboards/IME, screen reader.
+- Known: images aren't relayed, so replies to them read "Message not available" for late joiners; history relayed by a pre-deploy tab loses `re`. Test runs against public relays got this dev machine throttled: use the in-process relay in `.e2e/fun-sounds/`.
+
 ### 2026-12-22 — rooms show @usernames instead of names (Claude)
 
 - Display names aren't unique, so room tickets now carry `@username` (`handleOf` in `server/social.ts`), and the room page's `me.name` too (it goes into history relayed to late joiners). Covers messages, typing, voice list, reactions, tooltips. No username → no ticket (403), page → `/welcome`. Friend calls and DMs keep display names.
