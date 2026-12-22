@@ -27,8 +27,8 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 ## Layout
 
 - `src/lib/auth.remote.ts`, `src/lib/rooms.remote.ts` — remote functions (forms/queries)
-- `src/lib/server/` — auth, mongo client, rooms collection (`{ _id: code, ownerId, createdAt }`)
-- `src/routes/room/[code]/+page.server.ts` — checks room exists (and bumps `lastUsedAt`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
+- `src/lib/server/` — auth, mongo client, rooms collection (`{ _id: code, ownerId, createdAt, lastUsedAt, expiresAt }`)
+- `src/routes/room/[code]/+page.server.ts` — checks room exists (and marks it in use, `touchRoom`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
 - `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
 - `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
 - `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
@@ -53,7 +53,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## How identity works
 
-1. Client calls `roomTicket({ code, peerId: selfId })` (remote command). Server signs `{code, peerId, userId, name, exp}` with Ed25519.
+1. Client calls `roomTicket({ code, peerId: selfId })` (remote command). Server signs `{code, peerId, userId, name, exp}` with Ed25519; in rooms `name` is the unique `@username`.
 2. On peer join, each side sends its ticket in `hello`. Receivers verify signature, room code, expiry, and that `peerId` matches the sender, so a ticket can't be replayed by someone else.
 3. Displayed names come only from verified tickets; chat messages carry no name. Failed verification shows "Unverified peer".
 
@@ -61,13 +61,37 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 - History relayed to late joiners carries names as reported by the relaying (verified) peer; per-message signatures would close this. Marked "· earlier" in UI.
 - History only exists while at least one peer stays in the room (nothing stored server-side, by design).
-- Emails are verified (6-digit code via Resend), but display names are still self-chosen, so a "verified" name in rooms means "this account", not "this person".
+- Emails are verified (6-digit code via Resend), but usernames and display names are self-chosen: a verified `@username` in rooms means "this account", not "this person".
 - Sign-up is padded to 2s so new vs existing emails look the same unless Resend is slower than that. An unverified squatter account blocks the real owner's Google sign-in (better-auth refuses to link to an unverified local account) until an admin deletes it. Remote functions trust the page gate for username/verification (only legacy sessions can be unverified).
 - Password reset: anyone can send up to 30 reset emails/h to an address (60s apart per IP); once used up, the owner can't request a new link for up to an hour (links already sent still work). Email timing is hidden only while the work finishes within the 2s pad (cold start / slow Resend can exceed it); rate-limited 429s return unpadded (limit keys don't depend on the account existing).
 - Signaling and pokes use public Nostr relays (`RELAYS` in `src/lib/chat/inbox-pure.ts`, no SLA; probed 2026-12-20, re-probe if connects get slow). Relays see a per-user inbox topic + poke timing (no content, no user ids). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-22 — replies and @mentions in rooms (Claude, via 2 agents)
+
+- **Reply**: optional `re` (message id) on chat, image metadata and history; no new trystero action, old tabs ignore it. The quote (`message-quote.svelte`) is always looked up in my own list — never accept quoted text or an author from a peer. Not found → "Message not available". Click jumps to the original.
+- **Mention**: `@` in the composer suggests verified people in the room (`mentionAt`, `splitMentions`, `mentions` in `protocol.ts`; max 20 highlighted per message). Messages that mention me or answer mine get an emerald border; while the tab is hidden the title says "@sara mentioned you" / "replied to you" (live messages from verified peers only).
+- Relayed history names that aren't a valid `@username` show as "Unverified peer"; quotes of relayed messages say "· earlier". `mergeMessages` also dedupes ids within one batch (first wins).
+- Verified: review (8 findings, fixed) + E2E on memory DB with an in-process relay (reply, mention, keyboard/click, late joiner, pop-out snapshot/seed with a stubbed `window.desktop`, old client both ways before the last fixes). Not verified: real Electron pop-out, phone keyboards/IME, screen reader.
+- Known: images aren't relayed, so replies to them read "Message not available" for late joiners; history relayed by a pre-deploy tab loses `re`. Test runs against public relays got this dev machine throttled: use the in-process relay in `.e2e/fun-sounds/`.
+
+### 2026-12-22 — rooms show @usernames instead of names (Claude)
+
+- Display names aren't unique, so room tickets now carry `@username` (`handleOf` in `server/social.ts`), and the room page's `me.name` too (it goes into history relayed to late joiners). Covers messages, typing, voice list, reactions, tooltips. No username → no ticket (403), page → `/welcome`. Friend calls and DMs keep display names.
+- The `username` form schema accepts one leading `@` (typed the way it's shown); the inputs allow 21 characters.
+- Verified: review + E2E on memory DB with three users sharing one display name (messages, typing, late-joiner history, friend request by `@name`, 403//welcome).
+- Known: tabs from before the deploy show display names until reloaded (their tickets stay valid ≤24h, and could show a display name chosen to look like an `@username`); a rename or admin username reset shows in open rooms only after rejoining.
+
+### 2026-12-22 — empty rooms delete themselves after 30 minutes (Claude, via 2 agents)
+
+- Rooms get `expiresAt` (now + 30 min, TTL index), set on create/join/open and by `roomCheckIn`, which every open room page sends each 5 min and when the tab becomes visible/online again. Nobody in the room → no check-ins → deleted 25–31 min after the last person leaves.
+- Rooms without `expiresAt` (made before this) keep the 30-day `lastUsedAt` rule until next opened, so the deploy deletes nothing.
+- `roomCheckIn` never recreates a room (would undo an admin delete) and is in `OPEN_REMOTE`: blocked in maintenance, it would let occupied rooms expire.
+- Room gone while people are still in it (device slept, admin delete): the P2P chat goes on, a notice says nobody can join or come back; pop-out, bubble and copy code are hidden (they'd reload into a 404).
+- Verified: review + E2E on memory DB (real TTL deletion, old rooms, maintenance, two peers after deletion, overlay, 375/1280 light/dark). Not verified: real Electron/Android, a device actually sleeping.
+- Known: a phone that suspends the tab for 30+ min counts as having left; tabs from before the deploy don't check in; closing a gone room's desktop pop-out lands on "Room not found" (needs a shell change).
 
 ### 2026-12-22 — reactions, typing dots, speaking glow, sounds (Claude, via 3 agents)
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -14,13 +14,24 @@
 		Maximize2,
 		MessagesSquare,
 		PictureInPicture2,
+		Reply,
 		RotateCw,
 		SmilePlus,
 		ImagePlus,
-		SendHorizontal
+		SendHorizontal,
+		X
 	} from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
-	import { IMAGE_TYPES, REACTIONS, typingLabel, type Reaction } from '#lib/chat/protocol.ts';
+	import {
+		IMAGE_TYPES,
+		REACTIONS,
+		mentionAt,
+		mentions,
+		splitMentions,
+		typingLabel,
+		type Reaction
+	} from '#lib/chat/protocol.ts';
+	import MessageQuote from '#lib/components/message-quote.svelte';
 	import { play } from '#lib/sounds.ts';
 	import ReactionPicker from '#lib/components/reaction-picker.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -32,7 +43,7 @@
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import { selfId } from 'trystero';
 	import { Room, MAX_TEXT, type ChatMessage } from '#lib/chat/room.svelte.ts';
-	import { mintHandoff, roomTicket } from '#lib/rooms.remote.ts';
+	import { mintHandoff, roomCheckIn, roomTicket } from '#lib/rooms.remote.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { isAndroidApp } from '#lib/android.ts';
@@ -44,6 +55,7 @@
 	let room: Room | undefined = $state.raw();
 	let text = $state('');
 	let failed = $state(false);
+	let roomGone = $state(false);
 	let online = $state(true);
 	let hadPeers = $state(false);
 	let copied = $state(false);
@@ -61,8 +73,9 @@
 		return Promise.all(
 			list
 				.filter((m) => !m.image || images.has(m))
-				.map(async ({ id, name, text, ts, mine, image }) => ({
+				.map(async ({ id, name, text, ts, mine, re, image }) => ({
 					id,
+					re,
 					name,
 					text,
 					ts,
@@ -115,11 +128,16 @@
 	let viewer: string | null = $state(null);
 
 	async function sendFiles(files: Iterable<File>) {
-		for (const file of files) {
-			if (!file.type.startsWith('image/')) continue;
+		const images = [...files].filter((f) => f.type.startsWith('image/'));
+		if (!images.length) return;
+		// Taken once for the batch, so a reply picked during an upload is left alone.
+		const target = replyTo;
+		replyTo = undefined;
+		for (const [i, file] of images.entries()) {
 			try {
-				await room?.sendImage(file);
+				await room?.sendImage(file, i ? undefined : target?.id);
 			} catch (err) {
+				if (!i) replyTo ??= target;
 				toast.error(err instanceof Error ? err.message : "Couldn't send that image");
 			}
 		}
@@ -152,7 +170,10 @@
 			.then((ticket) => {
 				if (closed) return;
 				room = new Room({ ...data, ticket });
-				room.onMessage = () => play('message');
+				room.onMessage = (m) => {
+					play('message');
+					notice(m);
+				};
 				return window.desktop?.overlay?.takeHandoff(data.code).then((m) => room?.seed(m));
 			})
 			.catch((err) => {
@@ -167,13 +188,47 @@
 					.catch(() => {}),
 			12 * 3600 * 1000
 		);
+		// The room is deleted after 30 minutes without a check-in from an open page.
+		const code = data.code;
+		let checkedAt = Date.now(); // last success; loading the page counted as one
+		let checking = false;
+		const checkIn = () => {
+			if (checking) return;
+			checking = true;
+			roomCheckIn({ code })
+				.then((exists) => {
+					checkedAt = Date.now();
+					if (exists) return;
+					roomGone = true;
+					stopCheckIns();
+				})
+				.catch(() => {}) // the next one retries
+				.finally(() => (checking = false));
+		};
+		// Timers stall while a device sleeps, so also check in on return (at most once a minute).
+		const onReturn = () => {
+			if (document.visibilityState === 'visible' && Date.now() - checkedAt >= 60_000) checkIn();
+		};
+		const checkInTimer = setInterval(checkIn, 5 * 60 * 1000);
+		document.addEventListener('visibilitychange', onReturn);
+		addEventListener('online', onReturn);
+		const stopCheckIns = () => {
+			clearInterval(checkInTimer);
+			document.removeEventListener('visibilitychange', onReturn);
+			removeEventListener('online', onReturn);
+		};
 		online = navigator.onLine;
 		const setOnline = () => (online = navigator.onLine);
 		addEventListener('online', setOnline);
 		addEventListener('offline', setOnline);
+		const seen = () => document.visibilityState === 'visible' && (titleAlert = '');
+		document.addEventListener('visibilitychange', seen);
 		return () => {
+			document.removeEventListener('visibilitychange', seen);
+			clearTimeout(flashTimer);
 			closed = true;
 			clearInterval(refresh);
+			stopCheckIns();
 			removeEventListener('online', setOnline);
 			removeEventListener('offline', setOnline);
 			document.documentElement.classList.remove('overlay');
@@ -185,9 +240,106 @@
 		e.preventDefault();
 		const t = text.trim();
 		if (!t || !room) return;
-		room.send(t);
+		room.send(t, replyTo?.id);
 		room.setTyping(false);
+		replyTo = undefined;
+		mention = null;
+		dismissed = null;
 		text = '';
+	}
+
+	// Replies: only the target's id is sent; every quote is looked up in my own list.
+	const byId = $derived(new Map((room?.messages ?? []).map((m) => [m.id, m])));
+	const target = (m: ChatMessage) => (m.re ? byId.get(m.re) : undefined);
+	/** Someone else's message that mentions me or answers mine. */
+	const forMe = (m: ChatMessage) =>
+		!m.mine && (!!target(m)?.mine || mentions(m.text, data.me.name));
+
+	let replyTo: ChatMessage | undefined = $state.raw();
+	let composer: HTMLInputElement | null = $state(null);
+	function reply(m: ChatMessage) {
+		replyTo = m;
+		composer?.focus();
+	}
+	// The target can be trimmed off the list while the bar is open.
+	$effect(() => {
+		if (replyTo && !byId.has(replyTo.id)) replyTo = undefined;
+	});
+
+	let flash = $state('');
+	let flashTimer: ReturnType<typeof setTimeout> | undefined;
+	function highlight(key: string) {
+		clearTimeout(flashTimer);
+		flash = key;
+		flashTimer = setTimeout(() => (flash = ''), 1600);
+	}
+
+	/** Shown as the page title while the tab is hidden. */
+	let titleAlert = $state('');
+	function notice(m: ChatMessage) {
+		if (document.visibilityState === 'visible' || !forMe(m)) return;
+		titleAlert = `${m.name} ${mentions(m.text, data.me.name) ? 'mentioned you' : 'replied to you'}`;
+	}
+
+	// @mention suggestions: verified people here, not me.
+	let mention: { start: number; query: string } | null = $state(null);
+	let dismissed: number | null = $state(null);
+	let active = $state(0);
+	const matches = $derived.by(() => {
+		if (!mention || mention.start === dismissed) return [];
+		const { query } = mention;
+		const names = Object.values(room?.peers ?? {})
+			.filter((p) => p.verified && p.name !== data.me.name)
+			.map((p) => p.name);
+		const found = [...new Set(names)].filter((n) => n.slice(1).startsWith(query)).sort();
+		// Already typed in full: close, so Enter sends.
+		return found.length === 1 && found[0].slice(1) === query ? [] : found;
+	});
+	const chosen = $derived(Math.min(active, matches.length - 1));
+
+	function trackMention() {
+		if (!composer) return;
+		const { value, selectionStart, selectionEnd } = composer;
+		const next =
+			selectionStart === selectionEnd ? mentionAt(value, selectionStart ?? value.length) : null;
+		if (next?.start !== mention?.start || next?.query !== mention?.query) active = 0;
+		if (next?.start !== dismissed) dismissed = null;
+		mention = next;
+	}
+
+	function pick(name: string) {
+		if (!mention || !composer) return;
+		const rest = composer.value.slice(composer.selectionStart ?? text.length).replace(/^ /, '');
+		const before = `${composer.value.slice(0, mention.start)}${name} `;
+		// Set the field and caret right away: waiting for a render would move the caret under fast typing.
+		text = composer.value = before + rest;
+		composer.focus();
+		composer.setSelectionRange(before.length, before.length);
+		mention = null;
+		room?.setTyping(true);
+	}
+
+	async function onComposerKey(e: KeyboardEvent) {
+		if (e.isComposing) return;
+		if (mention) trackMention(); // the caret may have moved without telling us
+		if (matches.length) {
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				const step = e.key === 'ArrowDown' ? 1 : -1;
+				active = (chosen + step + matches.length) % matches.length;
+				e.preventDefault();
+				await tick();
+				document.getElementById(`mention-${active}`)?.scrollIntoView({ block: 'nearest' });
+			} else if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
+				e.preventDefault(); // Enter must not send while the list is open
+				pick(matches[chosen]);
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				dismissed = mention?.start ?? null;
+			}
+		} else if (e.key === 'Escape' && replyTo) {
+			e.preventDefault();
+			replyTo = undefined;
+		}
 	}
 
 	async function copyCode() {
@@ -247,6 +399,7 @@
 		if (!online) return { tone: 'error', label: 'Offline, waiting for the network' };
 		if (peerCount > 0)
 			return { tone: 'live', label: `${peerCount} ${peerCount === 1 ? 'person' : 'people'} here` };
+		if (roomGone) return { tone: 'idle', label: 'Room closed' };
 		if (hadPeers) return { tone: 'idle', label: 'Everyone left. Waiting for peers' };
 		return { tone: 'idle', label: 'Waiting for others to join' };
 	});
@@ -258,6 +411,7 @@
 		const prev = list[i - 1];
 		return (
 			!prev ||
+			!!m.re || // a reply always says who wrote it
 			prev.mine !== m.mine ||
 			prev.name !== m.name ||
 			prev.relayed !== m.relayed ||
@@ -267,6 +421,10 @@
 
 	const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
+	/** The small buttons beside a message: shown on hover or focus, always (quietly) on touch. */
+	const action =
+		'flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:opacity-50';
+
 	const enter = $derived({
 		y: 6,
 		duration: prefersReducedMotion.current ? 0 : 180,
@@ -275,7 +433,7 @@
 </script>
 
 <svelte:head>
-	<title>Room {data.code} · Burble</title>
+	<title>{titleAlert || `Room ${data.code} · Burble`}</title>
 </svelte:head>
 
 {#snippet statusDot()}
@@ -331,7 +489,18 @@
 					<span class="sr-only" role="status">{status.label}</span>
 				</span>
 				<!-- The Android bubble has its own native controls. -->
-				{#if canExpand}
+				{#if canExpand && roomGone}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						class="text-muted-foreground [-webkit-app-region:no-drag]"
+						onclick={() => window.desktop?.overlay?.close([])}
+						title="Close chat"
+						aria-label="Close chat"
+					>
+						<X />
+					</Button>
+				{:else if canExpand}
 					<Button
 						variant="ghost"
 						size="icon-xs"
@@ -347,24 +516,30 @@
 		{:else}
 			<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
 				<div class="flex min-w-0 flex-col gap-1">
-					<button
-						type="button"
-						onclick={copyCode}
-						title="Copy room code"
-						class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
-					>
+					{#if roomGone}
 						<span class="font-mono text-base font-medium tracking-wider tabular-nums">
 							{prettyCode}
 						</span>
-						<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
-							{#if copied}
-								<Check class="absolute inset-0 size-4" />
-							{:else}
-								<Copy class="absolute inset-0 size-4" />
-							{/if}
-						</span>
-						<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
-					</button>
+					{:else}
+						<button
+							type="button"
+							onclick={copyCode}
+							title="Copy room code"
+							class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+						>
+							<span class="font-mono text-base font-medium tracking-wider tabular-nums">
+								{prettyCode}
+							</span>
+							<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
+								{#if copied}
+									<Check class="absolute inset-0 size-4" />
+								{:else}
+									<Copy class="absolute inset-0 size-4" />
+								{/if}
+							</span>
+							<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
+						</button>
+					{/if}
 					<p
 						class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
 						title={peerNames}
@@ -412,7 +587,7 @@
 							Join voice
 						</Button>
 					{/if}
-					{#if canPopOut || canBubble}
+					{#if (canPopOut || canBubble) && !roomGone}
 						<Button
 							variant="ghost"
 							size="icon-sm"
@@ -458,6 +633,13 @@
 			{/if}
 		{/if}
 
+		{#if roomGone}
+			<p class="border-b bg-muted px-4 py-2 text-sm text-muted-foreground" role="alert">
+				This room has closed. You can keep chatting, but nobody new can join, and you can't come
+				back if you leave.
+			</p>
+		{/if}
+
 		<MessageScroller.Provider autoScroll>
 			<MessageScroller.Root class="min-h-0 flex-1">
 				<MessageScroller.Viewport>
@@ -482,7 +664,16 @@
 								{@const first = startsGroup(list, i)}
 								<div in:fly={enter} class={first && i > 0 ? 'pt-4' : ''}>
 									<MessageScroller.Item messageId={m.key}>
-										<Message.Root align={m.mine ? 'end' : 'start'}>
+										{@const marked = forMe(m)}
+										<Message.Root
+											align={m.mine ? 'end' : 'start'}
+											class={[
+												'rounded-xl transition-colors duration-500 motion-reduce:transition-none',
+												flash === m.key && 'bg-emerald-500/20'
+											]}
+											data-mentions-me={marked || undefined}
+											data-flash={flash === m.key || undefined}
+										>
 											<Message.Content class="gap-1">
 												{#if first}
 													<Message.Header class="gap-2">
@@ -498,6 +689,10 @@
 														{#if m.relayed}<span>· earlier</span>{/if}
 													</Message.Header>
 												{/if}
+												{#if m.re}
+													<MessageQuote target={target(m)} onjump={highlight} />
+												{/if}
+												{#if marked}<span class="sr-only">For you:</span>{/if}
 												<div
 													class={[
 														'group/msg flex items-center gap-1',
@@ -508,7 +703,10 @@
 														<button
 															type="button"
 															onclick={() => (viewer = m.image?.url ?? null)}
-															class="relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+															class={[
+																'relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none',
+																marked && 'border-2 border-emerald-500'
+															]}
 															style:width="{fit(m.image.w, m.image.h)}px"
 															style:aspect-ratio="{m.image.w} / {m.image.h}"
 															aria-label="Open image{m.mine ? '' : ` from ${m.name}`}"
@@ -532,18 +730,32 @@
 															<Bubble.Content
 																class={[
 																	'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
-																	m.mine ? 'rounded-br-md' : 'rounded-bl-md'
+																	m.mine ? 'rounded-br-md' : 'rounded-bl-md',
+																	marked && 'border-emerald-500'
 																]}
 															>
-																{m.text}
+																<!-- prettier-ignore -->
+																{#each splitMentions(m.text) as s, j (j)}{#if s.mention}<span class="font-medium" data-mention>{s.text}</span>{:else}{s.text}{/if}{/each}
 															</Bubble.Content>
 														</Bubble.Root>
 													{/if}
 													{#if !m.pending}
 														<button
 															type="button"
+															onclick={() => reply(m)}
+															class={action}
+															aria-label="Reply to {m.mine
+																? 'your message'
+																: `message from ${m.name}`}"
+															aria-live="off"
+															title="Reply"
+														>
+															<Reply class="size-4" />
+														</button>
+														<button
+															type="button"
 															onclick={(e) => addReaction(m, e.currentTarget)}
-															class="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:opacity-50"
+															class={action}
 															aria-label="Add reaction to {m.mine
 																? 'your message'
 																: `message from ${m.name}`}"
@@ -600,15 +812,15 @@
 										<MessagesSquare class="size-5" />
 									</span>
 									<div class="flex flex-col gap-1">
-										<p class="font-medium">No messages yet</p>
-										{#if !overlay}
+										<p class="font-medium">{roomGone ? 'No messages' : 'No messages yet'}</p>
+										{#if !overlay && !roomGone}
 											<p class="text-sm text-muted-foreground">
 												Share <span class="font-mono text-foreground">{prettyCode}</span> so others can
 												join. Messages go straight between browsers and aren't stored.
 											</p>
 										{/if}
 									</div>
-									{#if !overlay}
+									{#if !overlay && !roomGone}
 										<Button variant="outline" size="sm" onclick={copyCode}>
 											{#if copied}<Check />{:else}<Copy />{/if}
 											{copied ? 'Copied' : 'Copy code'}
@@ -638,54 +850,134 @@
 			{/if}
 		</p>
 
-		<form
-			onsubmit={send}
-			class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
-		>
-			<input
-				bind:this={fileInput}
-				type="file"
-				accept={IMAGE_TYPES.join(',')}
-				multiple
-				hidden
-				onchange={(e) => {
-					sendFiles([...(e.currentTarget.files ?? [])]);
-					e.currentTarget.value = '';
-				}}
-			/>
-			<Button
-				variant="ghost"
-				size="icon"
-				class="size-10 shrink-0 rounded-full text-muted-foreground"
-				disabled={!room}
-				onclick={() => fileInput?.click()}
-				aria-label="Attach image"
-				title="Send an image or GIF"
+		<div class="relative">
+			<!-- Floats over the messages, so opening it moves nothing. -->
+			<div
+				id="mention-list"
+				role="listbox"
+				aria-label="People to mention"
+				class={[
+					'absolute bottom-full left-3 z-10 mb-1 max-h-40 w-56 max-w-[calc(100%-1.5rem)] flex-col overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-md',
+					matches.length ? 'flex' : 'hidden'
+				]}
 			>
-				<ImagePlus />
-			</Button>
-			<Input
-				bind:value={text}
-				oninput={(e) => room?.setTyping(!!e.currentTarget.value.trim())}
-				placeholder={room ? 'Message' : 'Connecting…'}
-				aria-label="Message"
-				autocomplete="off"
-				maxlength={MAX_TEXT}
-				disabled={!room}
-				onpaste={onPaste}
-				class="h-10"
-			/>
-			<Button
-				type="submit"
-				size="icon"
-				class="size-10 rounded-full"
-				disabled={!room || !text.trim()}
-				aria-label="Send"
-				title="Send"
+				{#each matches as name, i (i)}
+					<button
+						type="button"
+						id="mention-{i}"
+						role="option"
+						tabindex="-1"
+						aria-selected={i === chosen}
+						class={[
+							'shrink-0 truncate rounded-lg px-3 py-1.5 text-left text-sm',
+							i === chosen && 'bg-muted font-medium'
+						]}
+						onpointerdown={(e) => e.preventDefault()}
+						onclick={() => pick(name)}
+					>
+						{name}
+					</button>
+				{/each}
+			</div>
+
+			{#if replyTo}
+				<div
+					class={['flex items-center gap-2 pr-2 pl-4', overlay ? 'pt-1' : 'border-t pt-2']}
+					data-reply-bar
+				>
+					<div class="min-w-0 flex-1 border-l-2 border-emerald-500 pl-2 text-xs">
+						<p class="truncate font-medium">
+							Replying to {replyTo.mine ? 'yourself' : replyTo.name}
+							{#if replyTo.relayed}<span class="font-normal text-muted-foreground">· earlier</span
+								>{/if}
+						</p>
+						<p class="truncate text-muted-foreground">
+							{replyTo.image ? 'Photo' : replyTo.text.slice(0, 200)}
+						</p>
+					</div>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						class="shrink-0 rounded-full text-muted-foreground"
+						onclick={() => {
+							replyTo = undefined;
+							composer?.focus();
+						}}
+						onkeydown={(e) => e.key === 'Escape' && (replyTo = undefined)}
+						aria-label="Cancel reply"
+						title="Cancel reply"
+					>
+						<X />
+					</Button>
+				</div>
+			{/if}
+
+			<form
+				onsubmit={send}
+				class={[
+					'flex items-center gap-2',
+					overlay ? 'p-2' : 'px-3 py-3',
+					!overlay && !replyTo && 'border-t'
+				]}
 			>
-				<SendHorizontal />
-			</Button>
-		</form>
+				<input
+					bind:this={fileInput}
+					type="file"
+					accept={IMAGE_TYPES.join(',')}
+					multiple
+					hidden
+					onchange={(e) => {
+						sendFiles([...(e.currentTarget.files ?? [])]);
+						e.currentTarget.value = '';
+					}}
+				/>
+				<Button
+					variant="ghost"
+					size="icon"
+					class="size-10 shrink-0 rounded-full text-muted-foreground"
+					disabled={!room}
+					onclick={() => fileInput?.click()}
+					aria-label="Attach image"
+					title="Send an image or GIF"
+				>
+					<ImagePlus />
+				</Button>
+				<Input
+					bind:ref={composer}
+					bind:value={text}
+					oninput={(e) => {
+						room?.setTyping(!!e.currentTarget.value.trim());
+						trackMention();
+					}}
+					onkeydown={onComposerKey}
+					onkeyup={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && trackMention()}
+					onclick={trackMention}
+					onblur={() => (mention = null)}
+					role="combobox"
+					aria-autocomplete="list"
+					aria-expanded={matches.length > 0}
+					aria-controls="mention-list"
+					aria-activedescendant={matches.length ? `mention-${chosen}` : undefined}
+					placeholder={room ? 'Message' : 'Connecting…'}
+					aria-label="Message"
+					autocomplete="off"
+					maxlength={MAX_TEXT}
+					disabled={!room}
+					onpaste={onPaste}
+					class="h-10"
+				/>
+				<Button
+					type="submit"
+					size="icon"
+					class="size-10 rounded-full"
+					disabled={!room || !text.trim()}
+					aria-label="Send"
+					title="Send"
+				>
+					<SendHorizontal />
+				</Button>
+			</form>
+		</div>
 
 		{#if dragging}
 			<div

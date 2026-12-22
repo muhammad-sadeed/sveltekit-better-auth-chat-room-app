@@ -12,6 +12,7 @@ import {
 	newId,
 	parseHistoryItem,
 	parseImageMeta,
+	parseRe,
 	parseReaction,
 	parseVoice,
 	setReaction,
@@ -45,6 +46,8 @@ const toBytes = (v: unknown) =>
 
 const PENDING = '…';
 const UNVERIFIED = 'Unverified peer';
+/** What a room name looks like. */
+const HANDLE = /^@[a-z0-9_]{3,20}$/;
 
 const blobUrl = (bytes: Uint8Array, type: string) =>
 	URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
@@ -61,8 +64,8 @@ export class Room {
 	typing = $state<Record<string, boolean>>({});
 	/** Who is making sound right now (peer ids, '' for me); only measured while I'm in voice. */
 	speaking = $state<Record<string, boolean>>({});
-	/** Called for each new live message or image from a peer (not history or handoff). */
-	onMessage: (() => void) | null = null;
+	/** Called for each new live message or image from a verified peer (not history or handoff). */
+	onMessage: ((m: ChatMessage) => void) | null = null;
 
 	#room;
 	#code: string;
@@ -161,10 +164,11 @@ export class Room {
 			const backlog = this.messages
 				.filter((m) => !m.image)
 				.slice(-MAX_HISTORY)
-				.map(({ id, name, text, ts, mine }) => ({
+				.map(({ id, name, text, ts, mine, re }) => ({
 					id,
 					text,
 					ts,
+					re,
 					name: mine ? this.#me.name : name
 				}));
 			if (backlog.length) history.send(backlog, { target: peerId }).catch(() => {});
@@ -260,20 +264,19 @@ export class Room {
 			const text = cleanText(msg?.text);
 			if (!id || !text) return;
 			this.#showTyping(peerId, false);
-			const added = this.#merge([
-				{
-					key: newId(),
-					id,
-					from: peerId,
-					// Name comes only from the verified hello, never from the message itself.
-					name: this.peers[peerId]?.name ?? PENDING,
-					text,
-					ts: cleanTs(msg.ts),
-					mine: false,
-					relayed: false
-				}
-			]);
-			if (added && this.peers[peerId]?.verified) this.onMessage?.();
+			const m: ChatMessage = {
+				key: newId(),
+				id,
+				from: peerId,
+				// Name comes only from the verified hello, never from the message itself.
+				name: this.peers[peerId]?.name ?? PENDING,
+				text,
+				ts: cleanTs(msg.ts),
+				mine: false,
+				relayed: false,
+				...parseRe(msg.re)
+			};
+			if (this.#merge([m]) && this.peers[peerId]?.verified) this.onMessage?.(m);
 		};
 
 		image.onMessage = (data, { peerId, metadata }) => {
@@ -283,20 +286,19 @@ export class Room {
 			const type = sniffImage(bytes); // the declared type is never trusted
 			if (!type || this.#seen.has(meta.id)) return;
 			this.#showTyping(peerId, false);
-			const added = this.#merge([
-				{
-					key: newId(),
-					id: meta.id,
-					from: peerId,
-					name: this.peers[peerId]?.name ?? PENDING,
-					text: '',
-					ts: meta.ts,
-					mine: false,
-					relayed: false,
-					image: { url: blobUrl(bytes, type), w: meta.w, h: meta.h }
-				}
-			]);
-			if (added && this.peers[peerId]?.verified) this.onMessage?.();
+			const m: ChatMessage = {
+				key: newId(),
+				id: meta.id,
+				from: peerId,
+				name: this.peers[peerId]?.name ?? PENDING,
+				text: '',
+				ts: meta.ts,
+				mine: false,
+				relayed: false,
+				re: meta.re,
+				image: { url: blobUrl(bytes, type), w: meta.w, h: meta.h }
+			};
+			if (this.#merge([m]) && this.peers[peerId]?.verified) this.onMessage?.(m);
 		};
 
 		history.onMessage = async (items, { peerId }) => {
@@ -309,7 +311,15 @@ export class Room {
 					.slice(0, MAX_HISTORY)
 					.map((v) => parseHistoryItem(v, now))
 					.filter((v) => v !== null)
-					.map((h) => ({ ...h, key: newId(), from: '', mine: false, relayed: true }))
+					.map((h) => ({
+						...h,
+						// A relayed name is only hearsay: it must not pass for "You" or a system label.
+						name: HANDLE.test(h.name) ? h.name : UNVERIFIED,
+						key: newId(),
+						from: '',
+						mine: false,
+						relayed: true
+					}))
 			);
 		};
 	}
@@ -506,10 +516,11 @@ export class Room {
 		return Object.keys(this.peers).length;
 	}
 
-	send(text: string) {
+	/** `re`: id of the message being replied to. */
+	send(text: string, re?: string) {
 		const clean = cleanText(text);
 		if (!clean) return;
-		const msg: WireChat = { id: newId(), text: clean, ts: Date.now() };
+		const msg: WireChat = { id: newId(), text: clean, ts: Date.now(), ...parseRe(re) };
 		this.#merge([
 			{ ...msg, key: msg.id, from: '', name: this.#me.name, mine: true, relayed: false }
 		]);
@@ -517,9 +528,9 @@ export class Room {
 	}
 
 	/** Sends an image file. Throws an Error with a user-facing message if it can't be sent. */
-	async sendImage(file: Blob) {
+	async sendImage(file: Blob, re?: string) {
 		const { bytes, type, w, h } = await prepareImage(file);
-		const meta: WireImageMeta = { id: newId(), ts: Date.now(), w, h };
+		const meta: WireImageMeta = { id: newId(), ts: Date.now(), w, h, ...parseRe(re) };
 		this.#merge([
 			{
 				...meta,

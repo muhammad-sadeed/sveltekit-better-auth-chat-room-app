@@ -7,6 +7,9 @@ import {
 	cleanText,
 	cleanTs,
 	makeRateGate,
+	mentionAt,
+	mentions,
+	splitMentions,
 	parseVoice,
 	parseImageMeta,
 	parseReaction,
@@ -229,5 +232,90 @@ describe('reactions', () => {
 		expect(typingLabel(['Ali'])).toBe('Ali is typing');
 		expect(typingLabel(['Ali', 'Sara'])).toBe('Ali and Sara are typing');
 		expect(typingLabel(['a', 'b', 'c'])).toBe('Several people are typing');
+	});
+});
+
+describe('mentions', () => {
+	const found = (t: string) => splitMentions(t).flatMap((s) => (s.mention ? [s.mention] : []));
+	test('splits text and keeps it whole', () => {
+		const text = 'hi @Sara, meet @ali_2.\n<b>@bob</b>';
+		const segments = splitMentions(text);
+		expect(segments.map((s) => s.text).join('')).toBe(text);
+		expect(found(text)).toEqual(['sara', 'ali_2', 'bob']);
+		expect(splitMentions('plain')).toEqual([{ text: 'plain' }]);
+		expect(splitMentions('')).toEqual([]);
+	});
+	test('not inside an email, a longer word or out of length', () => {
+		for (const t of [
+			'sara@example.com',
+			'@sara.com',
+			'a+@sara',
+			'x@@sara',
+			'é@sara',
+			'@saraé',
+			'@sara-b',
+			'@ab',
+			'@abcdefghijklmnopqrstu',
+			'http://x.test/@sara',
+			'@ sara'
+		])
+			expect(found(t)).toEqual([]);
+		expect(found('(@sara) @abcdefghijklmnopqrst!')).toEqual(['sara', 'abcdefghijklmnopqrst']);
+	});
+	test('mentions() matches the whole name, any case', () => {
+		expect(mentions('yo @SARA', '@sara')).toBe(true);
+		expect(mentions('yo @saraa', '@sara')).toBe(false);
+		expect(mentions('mail sara@sara.io', '@sara')).toBe(false);
+	});
+	test('mentionAt finds what is being typed at the caret', () => {
+		expect(mentionAt('@', 1)).toEqual({ start: 0, query: '' });
+		expect(mentionAt('hi @Sa there', 6)).toEqual({ start: 3, query: 'sa' });
+		expect(mentionAt('hi @sa there', 12)).toBeNull();
+		expect(mentionAt('me@sa', 5)).toBeNull();
+	});
+});
+
+describe('reply ids', () => {
+	test('kept only when clean', () => {
+		const item = { id: 'm1', text: 'hi', name: '@a', ts: 1 };
+		expect(parseHistoryItem({ ...item, re: 'm0' })?.re).toBe('m0');
+		expect(parseImageMeta({ id: 'm1', ts: 1, w: 1, h: 1, re: 'm0' })?.re).toBe('m0');
+		for (const re of [undefined, 1, '', 'a b', 'x'.repeat(65), { id: 'm0' }]) {
+			expect(parseHistoryItem({ ...item, re })).not.toHaveProperty('re');
+			expect(parseImageMeta({ id: 'm1', re })).not.toHaveProperty('re');
+		}
+	});
+	test('quoted text from a peer is not carried', () => {
+		const item = { id: 'm1', text: 'hi', re: 'm0', quote: 'fake', replyName: '@eve' };
+		expect(Object.keys(parseHistoryItem(item)!).sort()).toEqual(['id', 'name', 're', 'text', 'ts']);
+	});
+});
+
+describe('review fixes', () => {
+	test('highlights stop at 20, mentions() still sees past them', () => {
+		const text = '@bob '.repeat(30) + '@sara';
+		const segments = splitMentions(text);
+		expect(segments.filter((s) => s.mention)).toHaveLength(20);
+		expect(segments.map((s) => s.text).join('')).toBe(text);
+		expect(mentions(text, '@sara')).toBe(true);
+		expect(mentions(text, '@.*')).toBe(false);
+	});
+	test('no suggestions while editing inside a name', () => {
+		expect(mentionAt('@sara', 3)).toBeNull();
+		expect(mentionAt('@sa ra', 3)).toEqual({ start: 0, query: 'sa' });
+	});
+	test('an id repeated within one batch is kept once, first wins', () => {
+		const m = (key: string, ts: number): ChatMessage => ({
+			key,
+			id: 'same',
+			from: '',
+			name: '@a',
+			text: key,
+			ts,
+			mine: false,
+			relayed: true
+		});
+		const merged = mergeMessages([], [m('first', 2), m('second', 1)], new Set());
+		expect(merged.map((x) => x.key)).toEqual(['first']);
 	});
 });

@@ -10,6 +10,7 @@ export const username = z
 	.string()
 	.trim()
 	.toLowerCase()
+	.overwrite((v) => v.replace(/^@/, '')) // typed the way it's shown
 	.regex(USERNAME, '3–20 letters, numbers or _');
 
 /** One id per pair, same whichever side asks. */

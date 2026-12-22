@@ -43,7 +43,7 @@
 						{...setUsername.fields.username.as('text')}
 						id="username"
 						autocomplete="off"
-						maxlength={20}
+						maxlength={21}
 						required
 					/>
 					{#each setUsername.fields.username.issues() ?? [] as issue (issue.message)}

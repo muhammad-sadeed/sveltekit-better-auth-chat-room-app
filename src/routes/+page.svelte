@@ -209,7 +209,9 @@
 				<Card.Root>
 					<Card.Header>
 						<Card.Title>Create a room</Card.Title>
-						<Card.Description>Get a code to share with others</Card.Description>
+						<Card.Description
+							>Get a code to share. Rooms delete themselves after 30 minutes empty</Card.Description
+						>
 					</Card.Header>
 					<Card.Content class="grid gap-2">
 						<span class="text-sm text-muted-foreground">Your code will look like</span>

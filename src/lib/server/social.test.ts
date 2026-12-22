@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 // Imported from social-pure.ts: social.ts pulls in mongo.ts ($app/env/private), which bun test can't load.
-import { pairKey, USERNAME, safeImage } from './social-pure.ts';
+import { pairKey, USERNAME, username, safeImage } from './social-pure.ts';
 
 describe('pairKey', () => {
 	test('is the same whichever side asks', () => {
@@ -30,6 +30,11 @@ describe('pairKey', () => {
 });
 
 describe('USERNAME', () => {
+	test('form field accepts it the way it is shown', () => {
+		expect(username.parse(' @Sara_1 ')).toBe('sara_1');
+		expect(username.safeParse('@@sara').success).toBe(false);
+	});
+
 	test('accepts lowercase a-z, 0-9 and underscore between 3 and 20 chars', () => {
 		for (const ok of ['abc', 'user_01', 'a'.repeat(20), '0_9', 'zed_99_x'])
 			expect(USERNAME.test(ok)).toBe(true);

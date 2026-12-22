@@ -1,10 +1,11 @@
 import { command, form, getRequestEvent } from '$app/server';
 import { error, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
+import { roomInUse, rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts';
 
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import { ROOM_CODE } from '#lib/server/rooms.ts';
+import { handleOf } from '#lib/server/social.ts';
 import { mintHandoff as mint } from '#lib/server/handoffs.ts';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars (no 0/O/1/I): no modulo bias
@@ -28,8 +29,12 @@ export const createRoom = form('unchecked', async () => {
 	for (let i = 0; i < 5 && !code; i++) {
 		const candidate = makeCode();
 		try {
-			const now = new Date();
-			await rooms.insertOne({ _id: candidate, ownerId: user.id, createdAt: now, lastUsedAt: now });
+			await rooms.insertOne({
+				_id: candidate,
+				ownerId: user.id,
+				createdAt: new Date(),
+				...roomInUse()
+			});
 			code = candidate;
 		} catch (e: unknown) {
 			if (!(e && typeof e === 'object' && 'code' in e && e.code === 11000)) throw e; // 11000 = duplicate key, retry
@@ -50,7 +55,20 @@ export const joinRoom = form(
 );
 
 /**
- * Signs "this WebRTC peer id belongs to this user" so other peers can trust the display name.
+ * Sent by an open room page so the room isn't deleted as empty. False once the room is gone;
+ * never recreates it.
+ */
+export const roomCheckIn = command(
+	z.object({ code: z.string().regex(ROOM_CODE) }),
+	async ({ code }) => {
+		const user = requireUser();
+		await rateLimit(`checkin:${user.id}`, 60, 600);
+		return touchRoom(code);
+	}
+);
+
+/**
+ * Signs "this WebRTC peer id belongs to this user" so other peers can trust the @username shown.
  * Valid only for this room and this peer id, for 24h.
  */
 export const roomTicket = command(
@@ -61,13 +79,17 @@ export const roomTicket = command(
 	async ({ code, peerId }) => {
 		const user = requireUser();
 		await rateLimit(`ticket:${user.id}`, 60, 600);
-		if (!(await rooms.findOne({ _id: code }, { projection: { _id: 1 } })))
-			error(404, 'Room not found');
+		const [room, name] = await Promise.all([
+			rooms.findOne({ _id: code }, { projection: { _id: 1 } }),
+			handleOf(user.id)
+		]);
+		if (!room) error(404, 'Room not found');
+		if (!name) error(403, 'Pick a username first');
 		return ticketSigner.sign({
 			code,
 			peerId,
 			userId: user.id,
-			name: user.name,
+			name,
 			exp: Date.now() + 24 * 3600 * 1000
 		});
 	}

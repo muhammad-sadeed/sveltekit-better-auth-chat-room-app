@@ -24,6 +24,8 @@ export type ChatMessage = {
 	text: string;
 	ts: number;
 	mine: boolean;
+	/** Id of the message this replies to. Only the id travels; the quote is looked up locally. */
+	re?: string;
 	/** Came from another peer's history, so the name is as reported by that peer. */
 	relayed: boolean;
 	/** Image message: a local blob: URL (never a peer-supplied URL) and its size for layout. */
@@ -41,10 +43,10 @@ export type Reaction = (typeof REACTIONS)[number];
 export type Reactions = Partial<Record<Reaction, string[]>>;
 export type WireReaction = { id: string; emoji: Reaction; on: boolean };
 
-export type WireImageMeta = { id: string; ts: number; w: number; h: number };
+export type WireImageMeta = { id: string; ts: number; w: number; h: number; re?: string };
 
-export type WireChat = { id: string; text: string; ts: number };
-export type WireHistoryItem = { id: string; name: string; text: string; ts: number };
+export type WireChat = { id: string; text: string; ts: number; re?: string };
+export type WireHistoryItem = WireChat & { name: string };
 export type Ticket = { payload: string; sig: string };
 export type TicketPayload = {
 	code: string;
@@ -139,6 +141,50 @@ export function cleanId(v: unknown): string | null {
 	return typeof v === 'string' && ID_RE.test(v) ? v : null;
 }
 
+/** The optional reply target of a wire message: a clean id, or nothing. */
+export function parseRe(v: unknown): { re?: string } {
+	const re = cleanId(v);
+	return re ? { re } : {};
+}
+
+// "@" + username, not inside an email address, a path or a longer word.
+const BEFORE = String.raw`(?<![\p{L}\p{M}\p{N}_.+/@-])@`;
+const AFTER = String.raw`(?![\p{L}\p{M}\p{N}_@-]|\.[\p{L}\p{N}])`;
+const MENTION = new RegExp(`${BEFORE}([a-z0-9_]{3,20})${AFTER}`, 'giu');
+/** Highlighted per message; any beyond stay plain text. */
+const MAX_MENTIONS = 20;
+
+/** A piece of message text; `mention` is the lowercase username when the piece is an @mention. */
+export type Segment = { text: string; mention?: string };
+
+export function splitMentions(text: string): Segment[] {
+	const out: Segment[] = [];
+	let end = 0;
+	let count = 0;
+	for (const m of text.matchAll(MENTION)) {
+		if (++count > MAX_MENTIONS) break;
+		if (m.index > end) out.push({ text: text.slice(end, m.index) });
+		out.push({ text: m[0], mention: m[1].toLowerCase() });
+		end = m.index + m[0].length;
+	}
+	if (end < text.length) out.push({ text: text.slice(end) });
+	return out;
+}
+
+/** `handle` is a room name, "@sara". */
+export function mentions(text: string, handle: string): boolean {
+	const user = handle.replace(/^@/, '').toLowerCase();
+	// A regex for this one name: no segments, and no walking everyone else's mentions.
+	return /^[a-z0-9_]{3,20}$/.test(user) && new RegExp(BEFORE + user + AFTER, 'iu').test(text);
+}
+
+/** The "@que" being typed right before the caret, if any. */
+export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+	if (/^[a-z0-9_]/i.test(text.slice(caret))) return null; // editing inside a name
+	const m = /(?<![\p{L}\p{M}\p{N}_.+/@-])@([a-z0-9_]{0,20})$/iu.exec(text.slice(0, caret));
+	return m ? { start: m.index, query: m[1].toLowerCase() } : null;
+}
+
 /**
  * Identifies an image by its magic bytes; never trust a peer's declared type.
  * Only raster formats: SVG can carry scripts and is never accepted.
@@ -163,7 +209,7 @@ export function parseImageMeta(v: unknown, now = Date.now()): WireImageMeta | nu
 	const o = v as Record<string, unknown>;
 	const id = cleanId(o.id);
 	if (!id) return null;
-	return { id, ts: cleanTs(o.ts, now), w: cleanDim(o.w), h: cleanDim(o.h) };
+	return { id, ts: cleanTs(o.ts, now), w: cleanDim(o.w), h: cleanDim(o.h), ...parseRe(o.re) };
 }
 
 /** Parses one history item; returns null if it's junk. */
@@ -173,12 +219,13 @@ export function parseHistoryItem(v: unknown, now = Date.now()): WireHistoryItem 
 	const id = cleanId(o.id);
 	const text = cleanText(o.text);
 	if (!id || !text) return null;
-	return { id, text, name: cleanName(o.name), ts: cleanTs(o.ts, now) };
+	return { id, text, name: cleanName(o.name), ts: cleanTs(o.ts, now), ...parseRe(o.re) };
 }
 
 /** Appends messages not yet seen, keeps chronological order and the size cap. */
 export function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[], seen: Set<string>) {
-	const fresh = incoming.filter((m) => !seen.has(m.id));
+	const batch = new Set<string>(); // the same id twice in one batch: first wins
+	const fresh = incoming.filter((m) => !seen.has(m.id) && !batch.has(m.id) && batch.add(m.id));
 	if (!fresh.length) return existing;
 	for (const m of fresh) seen.add(m.id);
 	const merged = [...existing, ...fresh].sort((a, b) => a.ts - b.ts).slice(-MAX_MESSAGES);
