@@ -31,12 +31,14 @@
 	import { dmThread, sendDm } from '#lib/social.remote.ts';
 	import { call } from '#lib/chat/call.svelte.ts';
 	import { inbox, pollEvery } from '#lib/chat/inbox.svelte.ts';
+	import { reloadOn503 } from '#lib/reload503.ts';
 
 	let { data } = $props();
 
 	const MAX_TEXT = 4000;
 	let text = $state('');
 	let pendingSeq = 0;
+	let sending = $state(0); // a failed send restores `text`: don't reload before it does
 	let report: ReportDialog | undefined = $state();
 	let canPopOut = $state(false);
 	let canExpand = $state(false);
@@ -91,6 +93,7 @@
 		if (!t) return;
 		// Show it right away; the server's refreshed thread replaces the placeholder when it lands.
 		text = '';
+		sending++;
 		const optimistic = { id: `pending-${++pendingSeq}`, mine: true, text: t, ts: Date.now() };
 		try {
 			const sent = await sendDm({ username: data.username, text: t }).updates(
@@ -103,6 +106,8 @@
 		} catch (err) {
 			if (!text) text = t; // give the text back so it isn't lost
 			toast.error(errorMessage(err, "Couldn't send that message"));
+		} finally {
+			sending--;
 		}
 	}
 
@@ -169,8 +174,12 @@
 			{/snippet}
 
 			{#snippet failed(error)}
-				{@const notFriends = (error as { status?: number })?.status === 404}
-				<div class="m-auto flex max-w-xs flex-col items-center gap-3 px-6 text-center">
+				{@const status = (error as { status?: number })?.status}
+				{@const notFriends = status === 404}
+				<div
+					class="m-auto flex max-w-xs flex-col items-center gap-3 px-6 text-center"
+					{@attach () => reloadOn503(status, sending > 0 || !!text.trim())}
+				>
 					<span
 						class="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
 					>
@@ -185,6 +194,10 @@
 								? 'Add them from your friends list to send messages.'
 								: 'Check your connection and try again.'}
 						</p>
+						<!-- The composer is gone with the thread: keep a half-typed message copyable. -->
+						{#if text.trim()}
+							<p class="text-sm break-words whitespace-pre-wrap">Not sent: {text}</p>
+						{/if}
 					</div>
 					<Button variant="outline" size="sm" href="/friends">
 						<ArrowLeft />

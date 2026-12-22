@@ -68,6 +68,12 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-22 — ASCII art on the maintenance page (Claude)
+
+- Login panel animation moved to `src/lib/ascii.ts` (`startAscii`); `hooks.server.ts` inlines it into the raw maintenance HTML through `toString()`, so it must stay self-contained. Art is full-screen behind a centered card; no JS → card only. It measures the real glyph width (Consolas is narrower than 0.6em), redraws on resize under reduced motion, and drops to ~15fps above 10k characters.
+- In-app navigation during maintenance already ends on that page (SvelteKit does a full load when `__data.json` fails). Open pages whose polling gets the 503 reload once (`src/lib/reload503.ts`, at most once per 30s, never without sessionStorage): `+error.svelte` and the DM page's `failed` snippet. No reload during a voice call (it reloads when the call ends) or while a DM is half-typed/sending (the text is shown as "Not sent").
+- Known: navigating during a call while in maintenance is a full load, which ends the call.
+
 ### 2026-12-22 — toasts + desktop home link (Claude, via 2 agents)
 
 - Own actions: friend request sent / accepted (Message action) / declined / cancelled / removed, username changed (skipped when `unchanged`). `errorMessage(e)` in `src/lib/errors.ts` for remote-function errors. addFriend/changeUsername `enhance` callbacks reset the form themselves and toast submit errors.
