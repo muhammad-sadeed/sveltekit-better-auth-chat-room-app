@@ -119,7 +119,7 @@
 							{...setUsername.fields.username.as('text')}
 							id="username"
 							autocomplete="off"
-							maxlength={20}
+							maxlength={21}
 							required
 						/>
 						{#each setUsername.fields.username.issues() ?? [] as issue (issue.message)}
@@ -165,7 +165,7 @@
 							id="add"
 							placeholder="username"
 							autocomplete="off"
-							maxlength={20}
+							maxlength={21}
 							required
 						/>
 						<Button type="submit" loading={addFriend.pending > 0}>

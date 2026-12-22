@@ -215,7 +215,7 @@
 							{...changeUsername.fields.username.as('text', me.username)}
 							id="username"
 							autocomplete="off"
-							maxlength={20}
+							maxlength={21}
 							required
 						/>
 						{#each changeUsername.fields.username.issues() ?? [] as issue (issue.message)}

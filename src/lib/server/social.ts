@@ -93,6 +93,12 @@ export async function heldByOther(name: string, userId: string) {
 	return !!hold && hold.userId !== userId && hold.until > new Date();
 }
 
+/** What people in rooms see instead of a (non-unique) display name; null before a username is picked. */
+export async function handleOf(userId: string) {
+	const p = await profiles.findOne({ _id: userId }, { projection: { username: 1 } });
+	return p ? `@${p.username}` : null;
+}
+
 /** Display names and avatars live on better-auth's user documents (_id is an ObjectId). */
 export async function namesOf(ids: string[]) {
 	const docs = await db

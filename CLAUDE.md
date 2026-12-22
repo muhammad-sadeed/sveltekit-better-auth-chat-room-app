@@ -53,7 +53,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## How identity works
 
-1. Client calls `roomTicket({ code, peerId: selfId })` (remote command). Server signs `{code, peerId, userId, name, exp}` with Ed25519.
+1. Client calls `roomTicket({ code, peerId: selfId })` (remote command). Server signs `{code, peerId, userId, name, exp}` with Ed25519; in rooms `name` is the unique `@username`.
 2. On peer join, each side sends its ticket in `hello`. Receivers verify signature, room code, expiry, and that `peerId` matches the sender, so a ticket can't be replayed by someone else.
 3. Displayed names come only from verified tickets; chat messages carry no name. Failed verification shows "Unverified peer".
 
@@ -61,13 +61,20 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 - History relayed to late joiners carries names as reported by the relaying (verified) peer; per-message signatures would close this. Marked "· earlier" in UI.
 - History only exists while at least one peer stays in the room (nothing stored server-side, by design).
-- Emails are verified (6-digit code via Resend), but display names are still self-chosen, so a "verified" name in rooms means "this account", not "this person".
+- Emails are verified (6-digit code via Resend), but usernames and display names are self-chosen: a verified `@username` in rooms means "this account", not "this person".
 - Sign-up is padded to 2s so new vs existing emails look the same unless Resend is slower than that. An unverified squatter account blocks the real owner's Google sign-in (better-auth refuses to link to an unverified local account) until an admin deletes it. Remote functions trust the page gate for username/verification (only legacy sessions can be unverified).
 - Password reset: anyone can send up to 30 reset emails/h to an address (60s apart per IP); once used up, the owner can't request a new link for up to an hour (links already sent still work). Email timing is hidden only while the work finishes within the 2s pad (cold start / slow Resend can exceed it); rate-limited 429s return unpadded (limit keys don't depend on the account existing).
 - Signaling and pokes use public Nostr relays (`RELAYS` in `src/lib/chat/inbox-pure.ts`, no SLA; probed 2026-12-20, re-probe if connects get slow). Relays see a per-user inbox topic + poke timing (no content, no user ids). TURN creds in the room page expire after 24h and aren't refreshed (ticket is).
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-22 — rooms show @usernames instead of names (Claude)
+
+- Display names aren't unique, so room tickets now carry `@username` (`handleOf` in `server/social.ts`), and the room page's `me.name` too (it goes into history relayed to late joiners). Covers messages, typing, voice list, reactions, tooltips. No username → no ticket (403), page → `/welcome`. Friend calls and DMs keep display names.
+- The `username` form schema accepts one leading `@` (typed the way it's shown); the inputs allow 21 characters.
+- Verified: review + E2E on memory DB with three users sharing one display name (messages, typing, late-joiner history, friend request by `@name`, 403//welcome).
+- Known: tabs from before the deploy show display names until reloaded (their tickets stay valid ≤24h, and could show a display name chosen to look like an `@username`); a rename or admin username reset shows in open rooms only after rejoining.
 
 ### 2026-12-22 — empty rooms delete themselves after 30 minutes (Claude, via 2 agents)
 

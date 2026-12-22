@@ -5,6 +5,7 @@ import { roomInUse, rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts'
 
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import { ROOM_CODE } from '#lib/server/rooms.ts';
+import { handleOf } from '#lib/server/social.ts';
 import { mintHandoff as mint } from '#lib/server/handoffs.ts';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars (no 0/O/1/I): no modulo bias
@@ -67,7 +68,7 @@ export const roomCheckIn = command(
 );
 
 /**
- * Signs "this WebRTC peer id belongs to this user" so other peers can trust the display name.
+ * Signs "this WebRTC peer id belongs to this user" so other peers can trust the @username shown.
  * Valid only for this room and this peer id, for 24h.
  */
 export const roomTicket = command(
@@ -78,13 +79,17 @@ export const roomTicket = command(
 	async ({ code, peerId }) => {
 		const user = requireUser();
 		await rateLimit(`ticket:${user.id}`, 60, 600);
-		if (!(await rooms.findOne({ _id: code }, { projection: { _id: 1 } })))
-			error(404, 'Room not found');
+		const [room, name] = await Promise.all([
+			rooms.findOne({ _id: code }, { projection: { _id: 1 } }),
+			handleOf(user.id)
+		]);
+		if (!room) error(404, 'Room not found');
+		if (!name) error(403, 'Pick a username first');
 		return ticketSigner.sign({
 			code,
 			peerId,
 			userId: user.id,
-			name: user.name,
+			name,
 			exp: Date.now() + 24 * 3600 * 1000
 		});
 	}
