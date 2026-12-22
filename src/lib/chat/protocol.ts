@@ -30,7 +30,16 @@ export type ChatMessage = {
 	image?: { url: string; w: number; h: number };
 	/** Our own message still being delivered. */
 	pending?: boolean;
+	/** Lives on the message, so it goes when the message is trimmed. */
+	reactions?: Reactions;
 };
+
+/** The only emoji ever shown as reactions; peer text is never used. */
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'] as const;
+export type Reaction = (typeof REACTIONS)[number];
+/** Who reacted with what: trystero peer ids, '' for me. */
+export type Reactions = Partial<Record<Reaction, string[]>>;
+export type WireReaction = { id: string; emoji: Reaction; on: boolean };
 
 export type WireImageMeta = { id: string; ts: number; w: number; h: number };
 
@@ -88,6 +97,36 @@ export function parseVoice(v: unknown): WireVoice | null {
 	const o = (v ?? {}) as { on?: unknown; muted?: unknown };
 	if (typeof o.on !== 'boolean' || typeof o.muted !== 'boolean') return null;
 	return { on: o.on, muted: o.muted };
+}
+
+export function parseReaction(v: unknown): WireReaction | null {
+	const o = (v ?? {}) as { id?: unknown; emoji?: unknown; on?: unknown };
+	const id = cleanId(o.id);
+	const emoji = REACTIONS.find((e) => e === o.emoji);
+	if (!id || !emoji || typeof o.on !== 'boolean') return null;
+	return { id, emoji, on: o.on };
+}
+
+/** Adds or removes one person's reaction (one entry per person per emoji); undefined once none are left. */
+export function setReaction(
+	reactions: Reactions | undefined,
+	who: string,
+	emoji: Reaction,
+	on: boolean
+): Reactions | undefined {
+	const next: Reactions = { ...reactions };
+	const ids = (next[emoji] ?? []).filter((id) => id !== who);
+	if (on) ids.push(who);
+	if (ids.length) next[emoji] = ids;
+	else delete next[emoji];
+	return Object.keys(next).length ? next : undefined;
+}
+
+export function typingLabel(names: string[]): string {
+	if (!names.length) return '';
+	if (names.length === 1) return `${names[0]} is typing`;
+	if (names.length === 2) return `${names[0]} and ${names[1]} are typing`;
+	return 'Several people are typing';
 }
 
 /** Clamp peer clocks: never in the future, never before the epoch. */

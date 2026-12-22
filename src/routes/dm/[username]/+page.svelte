@@ -32,6 +32,8 @@
 	import { call } from '#lib/chat/call.svelte.ts';
 	import { inbox, pollEvery } from '#lib/chat/inbox.svelte.ts';
 	import { reloadOn503 } from '#lib/reload503.ts';
+	import { play } from '#lib/sounds.ts';
+	import { friendArrival } from '#lib/notify-pure.ts';
 
 	let { data } = $props();
 
@@ -85,6 +87,16 @@
 			readPoked[data.username] = r.at;
 			void inbox.poke(r.inbox, 'dm');
 		}
+	});
+
+	// Pop when the friend's message lands in the open thread (the toast path skips this DM).
+	let heard: { username: string; ts: number } | null = null;
+	$effect(() => {
+		const messages = dmThread(data.username).current?.messages;
+		if (!messages) return;
+		const next = friendArrival(heard, data.username, messages);
+		heard = next.seen;
+		if (next.fresh) play('message');
 	});
 
 	async function send(e: SubmitEvent) {

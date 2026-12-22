@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/errors.ts';
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { ArrowLeft, ImageUp, Trash2 } from '@lucide/svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
@@ -16,8 +16,17 @@
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { myProfile, uploadAvatar, removeAvatar, changeUsername } from '#lib/profile.remote.ts';
 	import { getUser } from '#lib/auth.remote.ts';
+	import { play, setSoundsOn, soundsOn } from '#lib/sounds.ts';
 
 	const SIZE = 256;
+	// Read after hydration: the server can't know this browser's choice.
+	let hydrated = $state(false);
+	onMount(() => void (hydrated = true));
+	const sounds = $derived(!hydrated || soundsOn());
+	function toggleSounds(on: boolean) {
+		setSoundsOn(on);
+		if (on) play('message'); // preview
+	}
 	let fileInput: HTMLInputElement | undefined = $state();
 	let uploadForm: HTMLFormElement | undefined = $state();
 	let preparing = $state(false);
@@ -248,6 +257,24 @@
 					<dd class="truncate">{me.email}</dd>
 				</dl>
 			</Card.Content>
+		</Card.Root>
+
+		<Card.Root>
+			<Card.Header class="flex items-center justify-between gap-4">
+				<label for="sounds" class="flex flex-1 cursor-pointer flex-col gap-2">
+					<Card.Title>Sounds</Card.Title>
+					<Card.Description>Messages and calls</Card.Description>
+				</label>
+				<input
+					id="sounds"
+					type="checkbox"
+					role="switch"
+					aria-label="Sounds"
+					checked={sounds}
+					onchange={(e) => toggleSounds(e.currentTarget.checked)}
+					class="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-input transition-colors outline-none before:absolute before:top-0.5 before:left-0.5 before:size-5 before:rounded-full before:bg-background before:shadow-sm before:transition-transform checked:bg-primary checked:before:translate-x-5 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				/>
+			</Card.Header>
 		</Card.Root>
 
 		<Card.Root>
