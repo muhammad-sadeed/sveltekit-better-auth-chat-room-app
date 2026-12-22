@@ -69,6 +69,14 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-22 — phone bottom navigation bar (Claude, via 2 agents)
+
+- Below `md`, `/`, `/friends` and `/settings` get a fixed tab bar (`bottom-nav.svelte`, rendered by the root layout): Home, Friends (unread badge / request dot), You (avatar → Settings). Not in rooms, DMs, admin, auth pages, error pages or `?overlay`. md+ unchanged (screenshots pixel-identical).
+- Home on phones keeps a top row with the wordmark and the admin shield. Theme toggle and Sign out are in Settings on phones (`sign-out.svelte` shared with home). Back buttons on /friends and /settings are md+ only.
+- The bar awaits nothing: it reads `friends()`/`getUser()` `.current` after mount, so a failed query can't take a page down or drop the badge (an `await` in a boundary's `failed` state stays failed). Keep the query object in its own `$derived`, or `.current` doesn't update.
+- `layout.css`: toasts sit above the bar (overrides Ding's `.tst-slot`, no offset option; recheck when updating Ding), `scroll-padding-bottom` keeps focus out from under it, own `view-transition-name`.
+- Verified: review + E2E on memory DB (320/375/767/768/1280, light/dark, badge live and after a failed refresh, sign-out from Settings, focus). Not verified: real phones, on-screen keyboard, TWA, Electron.
+
 ### 2026-12-22 — replies and @mentions in rooms (Claude, via 2 agents)
 
 - **Reply**: optional `re` (message id) on chat, image metadata and history; no new trystero action, old tabs ignore it. The quote (`message-quote.svelte`) is always looked up in my own list — never accept quoted text or an author from a peer. Not found → "Message not available". Click jumps to the original.

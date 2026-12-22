@@ -2,7 +2,7 @@
 	import { errorMessage } from '#lib/errors.ts';
 	import { onMount, tick } from 'svelte';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
-	import { ArrowLeft, ImageUp, Trash2 } from '@lucide/svelte';
+	import { ArrowLeft, ImageUp, LogOut, Trash2 } from '@lucide/svelte';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -10,6 +10,8 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
+	import SignOut from '#lib/components/sign-out.svelte';
+	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { reportBug } from '#lib/reports.remote.ts';
@@ -105,10 +107,17 @@
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
 <main
-	class="mx-auto flex w-full max-w-xl animate-in flex-col gap-6 px-6 py-10 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none"
+	class="mx-auto flex w-full max-w-xl animate-in flex-col gap-6 px-6 py-10 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none max-md:pb-[calc(6rem+env(safe-area-inset-bottom))]"
 >
 	<div class="flex items-center gap-3">
-		<Button variant="ghost" size="icon-sm" href="/" aria-label="Back" title="Back">
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			class="max-md:hidden"
+			href="/"
+			aria-label="Back"
+			title="Back"
+		>
 			<ArrowLeft />
 		</Button>
 		<h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
@@ -277,6 +286,16 @@
 			</Card.Header>
 		</Card.Root>
 
+		<Card.Root class="md:hidden">
+			<Card.Header class="flex items-center justify-between gap-4">
+				<div class="flex flex-col gap-2">
+					<Card.Title>Appearance</Card.Title>
+					<Card.Description>Light or dark</Card.Description>
+				</div>
+				<ToggleTheme />
+			</Card.Header>
+		</Card.Root>
+
 		<Card.Root>
 			<form
 				{...reportBug.enhance(async ({ submit }) => {
@@ -315,5 +334,12 @@
 				</Card.Footer>
 			</form>
 		</Card.Root>
+
+		<div class="md:hidden">
+			<SignOut variant="outline" class="w-full">
+				<LogOut />
+				Sign out
+			</SignOut>
+		</div>
 	</SsrBoundary>
 </main>

@@ -1,3 +1,9 @@
+<script module lang="ts">
+	// One state for every instance (home has a phone and a desktop one). Only written in the browser.
+	let onTop = $state(false);
+	let busy = false;
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import PinIcon from '@lucide/svelte/icons/pin';
@@ -10,8 +16,6 @@
 	// (electron/preload.cjs). On the web it's undefined, so nothing renders — and
 	// because we start at `false`, the server and first client render match.
 	let available = $state(false);
-	let onTop = $state(false);
-	let busy = $state(false);
 
 	onMount(() => {
 		const api = window.desktop;

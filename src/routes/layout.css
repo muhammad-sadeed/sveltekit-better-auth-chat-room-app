@@ -146,6 +146,14 @@
 ::view-transition-new(root) {
 	animation: 220ms cubic-bezier(0.2, 0, 0, 1) 60ms both page-in;
 }
+/* The phone tab bar stays put while the page crossfades. */
+::view-transition-group(bottom-nav),
+::view-transition-new(bottom-nav) {
+	animation: none;
+}
+::view-transition-old(bottom-nav) {
+	display: none;
+}
 @media (prefers-reduced-motion: reduce) {
 	::view-transition-old(root),
 	::view-transition-new(root) {
@@ -157,4 +165,15 @@
 html.overlay,
 html.overlay body {
 	background: transparent;
+}
+
+/* Phones (below Tailwind's md): keyboard focus and toasts stay above the tab bar. */
+@media (width < 48rem) {
+	html:has([data-bottom-nav]) {
+		scroll-padding-bottom: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px));
+	}
+	/* Ding has no offset option. */
+	body:has([data-bottom-nav]) .tst-viewport[data-position^='bottom'] .tst-slot {
+		bottom: calc(var(--tst-pad) + 3.5rem + 1px + env(safe-area-inset-bottom, 0px));
+	}
 }
