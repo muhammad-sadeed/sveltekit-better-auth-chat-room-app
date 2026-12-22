@@ -100,31 +100,43 @@ const esc = (s: string) =>
 		(c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
 	);
 
+/** The forms of the pages that stay up: an admin may still be signed in to a non-admin account there. */
+const OPEN_REMOTE = new Set([
+	'signOut',
+	'signIn',
+	'signInWithGoogle',
+	'verifyEmail',
+	'resendCode',
+	'requestReset',
+	'resetPassword'
+]);
+
 /**
  * Maintenance mode (set in /admin): non-admins get a 503. Pages: everything except /login,
- * /verify, /forgot and /reset (admins sign in / recover there). Remote functions: only for signed-in non-admins, except signOut
- * (signed-out sign-in forms keep working). /api (auth callbacks) is untouched.
+ * /verify, /forgot and /reset (admins sign in / recover there). Remote functions: only for signed-in
+ * non-admins, except OPEN_REMOTE. /api (auth callbacks) is untouched.
  */
 async function maintenance(event: RequestEvent): Promise<Response | undefined> {
 	const { pathname } = event.url;
 	const user = event.locals.user;
 	if (user && isAdmin(user.id)) return;
-	if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')) return;
+	// For remote calls event.url is the calling page's (a client-sent header): never trust `pathname` there.
+	const remote = event.isRemoteRequest;
+	if (!remote && (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/'))) return;
 	const cfg = (await getSiteConfig()).maintenance;
 	if (!cfg.on) return;
 	const message = cfg.message || 'Down for maintenance. Please try again soon.';
-	if (event.isRemoteRequest) {
-		if (!user || pathname.split('/').includes('signOut')) return;
+	// Remote function id, <hash>/<name>: from /_app/remote/<id>, or ?/remote=<id> on a form posted without JS.
+	const id = remote
+		? new URL(event.request.url).pathname.split('/remote/')[1]
+		: event.url.searchParams.get('/remote');
+	const allowed = !user || OPEN_REMOTE.has(id?.split('/')[1] ?? '');
+	if (remote) {
+		if (allowed) return;
 		error(503, message);
 	}
 	if (event.route.id === null) return;
-	if (
-		pathname === '/login' ||
-		pathname === '/verify' ||
-		pathname === '/forgot' ||
-		pathname === '/reset'
-	)
-		return;
+	if (['/login', '/verify', '/forgot', '/reset'].includes(pathname) && (!id || allowed)) return;
 	if (event.isDataRequest) error(503, message);
 	return new Response(maintenancePage(message), {
 		status: 503,
