@@ -11,6 +11,7 @@
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { signIn, signInWithGoogle, signUp } from '#lib/auth.remote.ts';
 	import { toast } from '@yusufceng1z/ding-svelte';
+	import { startAscii } from '#lib/ascii.ts';
 
 	let isSignUp = $state(false);
 	const confirmValue = $derived(signUp.fields.confirm.value() ?? '');
@@ -27,67 +28,9 @@
 		}
 	});
 
-	const RAMP = ' .:-=+*#%@';
-	const FONT = 12; // px, must match text-[12px] below
-	const LINE = 14; // px, must match leading-[14px] below
-	const CHAR_W = FONT * 0.6; // monospace glyph width
-
 	let panel: HTMLDivElement;
-	let art = $state('');
-	let cols = 70;
-	let rows = 40;
-
-	function frame(t: number) {
-		let out = '';
-		for (let y = 0; y < rows; y++) {
-			for (let x = 0; x < cols; x++) {
-				const px = x * 0.11;
-				const py = y * 0.22; // chars are ~2x taller than wide
-				let v =
-					Math.sin(px + t) +
-					Math.sin(py * 1.3 - t * 0.8) +
-					Math.sin((px + py) * 0.7 + t * 0.6) +
-					Math.sin(Math.hypot(px - cols * 0.055, py - rows * 0.11) * 1.2 - t * 1.4);
-				v = (v + 4) / 8;
-
-				out += RAMP[Math.min(RAMP.length - 1, Math.floor(v * RAMP.length))];
-			}
-			out += '\n';
-		}
-		return out;
-	}
-
-	onMount(() => {
-		const measure = () => {
-			cols = Math.ceil(panel.clientWidth / CHAR_W) + 1;
-			rows = Math.ceil(panel.clientHeight / LINE) + 1;
-		};
-		measure();
-		const ro = new ResizeObserver(measure);
-		ro.observe(panel);
-
-		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-			art = frame(0);
-			return () => ro.disconnect();
-		}
-
-		let raf: number;
-		let last = 0;
-		const loop = (now: number) => {
-			// Panel is `hidden` below lg; don't burn CPU drawing it.
-			if (now - last > 33 && panel.clientWidth > 0) {
-				art = frame(now / 1000);
-				last = now;
-			}
-			raf = requestAnimationFrame(loop);
-		};
-		raf = requestAnimationFrame(loop);
-
-		return () => {
-			cancelAnimationFrame(raf);
-			ro.disconnect();
-		};
-	});
+	let pre: HTMLPreElement;
+	onMount(() => startAscii(panel, pre));
 
 	// Static (no user data): structured data for search engines.
 	const jsonLd =
@@ -123,8 +66,9 @@
 			class="relative hidden border-r border-foreground/10 bg-background/40 lg:block"
 		>
 			<pre
+				bind:this={pre}
 				aria-hidden="true"
-				class="absolute inset-0 m-0 overflow-hidden font-mono text-[12px] leading-3.5 text-foreground/50 select-none">{art}</pre>
+				class="absolute inset-0 m-0 overflow-hidden font-mono text-[12px] leading-3.5 text-foreground/50 select-none"></pre>
 		</div>
 
 		<Card.Root

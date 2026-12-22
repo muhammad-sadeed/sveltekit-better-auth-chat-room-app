@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { reloadOn503 } from '#lib/reload503.ts';
+
+	$effect(() => reloadOn503(page.status));
 </script>
 
 <svelte:head>

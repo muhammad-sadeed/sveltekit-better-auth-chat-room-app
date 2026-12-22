@@ -5,6 +5,7 @@ import { profiles } from '#lib/server/social.ts';
 import { isAdmin } from '#lib/server/admin.ts';
 import { getSiteConfig } from '#lib/server/site.ts';
 import { DB_DOWN, isDbDown } from '#lib/server/mongo.ts';
+import { startAscii } from '#lib/ascii.ts';
 
 export async function handle({ event, resolve }) {
 	let session;
@@ -125,8 +126,28 @@ async function maintenance(event: RequestEvent): Promise<Response | undefined> {
 	)
 		return;
 	if (event.isDataRequest) error(503, message);
-	return new Response(
-		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance · Burble</title><style>:root{color-scheme:light dark}body{font:16px system-ui;display:flex;min-height:100dvh;align-items:center;justify-content:center;text-align:center;margin:0;padding:1rem}</style><main><h1>Maintenance</h1><p>${esc(message)}</p></main>`,
-		{ status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '300' } }
-	);
+	return new Response(maintenancePage(message), {
+		status: 503,
+		headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '300' }
+	});
+}
+
+/** Raw HTML (no app bundle or Tailwind): colors and the login panel's ASCII art are inlined. */
+function maintenancePage(message: string) {
+	return `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maintenance · Burble</title>
+<style>
+:root{color-scheme:light dark;--bg:oklch(1 0 0);--fg:oklch(0.145 0 0);--card:oklch(1 0 0);--line:oklch(0.145 0 0/10%)}
+@media (prefers-color-scheme:dark){:root{--bg:oklch(0.145 0 0);--fg:oklch(0.985 0 0);--card:oklch(0.205 0 0);--line:oklch(0.985 0 0/10%)}}
+body{box-sizing:border-box;display:flex;min-height:100dvh;align-items:center;justify-content:center;margin:0;padding:1rem;font:16px system-ui;text-align:center;background:var(--bg);color:var(--fg)}
+pre{position:fixed;inset:0;margin:0;overflow:hidden;font:12px/14px ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono','Courier New',monospace;color:color-mix(in oklab,var(--fg) 50%,transparent);user-select:none}
+main{position:relative;box-sizing:border-box;width:100%;max-width:26rem;padding:1rem 2rem;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:0 25px 50px -12px rgb(0 0 0/25%)}
+</style>
+<pre aria-hidden="true"></pre>
+<main><h1>Maintenance</h1><p>${esc(message)}</p></main>
+<script>{const pre = document.querySelector('pre'); (${startAscii.toString()})(pre, pre);}</script>
+</html>`;
 }
