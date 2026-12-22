@@ -68,6 +68,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-22 — fix: admin sign-in during maintenance (Claude)
+
+- Signing in on `/login` while still signed in to a non-admin account got a 503 in maintenance mode (only signed-out sign-in worked). The forms of the pages that stay up (`OPEN_REMOTE` in `hooks.server.ts`) are now exempt.
+- Gotcha: for remote calls `event.url.pathname` is the calling page's path (from the `x-sveltekit-pathname` header), so the old `signOut` exemption never matched. Read the function name from `event.request.url`.
+- Also closed (found in review): a signed-in non-admin could run any remote function in maintenance by sending `x-sveltekit-pathname: /api/x`, or any remote form by posting `/login?/remote=<id>`.
+- E2E (memory DB): admin sign-in signed out and over a non-admin session, sign-out in maintenance, non-admins still get the maintenance page and 503s on other calls, both bypasses refused.
+
 ### 2026-12-22 — ASCII art on the maintenance page (Claude)
 
 - Login panel animation moved to `src/lib/ascii.ts` (`startAscii`); `hooks.server.ts` inlines it into the raw maintenance HTML through `toString()`, so it must stay self-contained. Art is full-screen behind a centered card; no JS → card only. It measures the real glyph width (Consolas is narrower than 0.6em), redraws on resize under reduced motion, and drops to ~15fps above 10k characters.
