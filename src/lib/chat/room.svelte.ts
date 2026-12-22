@@ -12,23 +12,32 @@ import {
 	newId,
 	parseHistoryItem,
 	parseImageMeta,
+	parseReaction,
 	parseVoice,
+	setReaction,
 	sniffImage,
 	verifyTicketUser,
 	type ChatMessage,
+	type Reaction,
 	type Ticket,
 	type WireChat,
 	type WireHistoryItem,
 	type WireImageMeta,
+	type WireReaction,
 	type WireVoice
 } from './protocol.ts';
 import { prepareImage } from './image.ts';
 import { RELAYS } from './inbox-pure.ts';
+import { startSpeakingMeter } from './speaking.ts';
 
 export { MAX_TEXT } from './protocol.ts';
 export type { ChatMessage } from './protocol.ts';
 
-type Peer = { name: string; verified: boolean };
+type Peer = { name: string; verified: boolean; fun?: boolean };
+
+/** Sender repeats "typing" this often at most; a receiver forgets it without a repeat. */
+const TYPING_SEND_MS = 2000;
+const TYPING_EXPIRE_MS = 4000;
 
 /** Bytes from a peer or the other desktop window, in whichever binary form they arrived. */
 const toBytes = (v: unknown) =>
@@ -48,6 +57,12 @@ export class Room {
 	muted = $state(false);
 	/** Peers that announced voice -> their muted flag. Presence in the map means "in voice". */
 	voices = $state<Record<string, boolean>>({});
+	/** Verified peers currently typing. */
+	typing = $state<Record<string, boolean>>({});
+	/** Who is making sound right now (peer ids, '' for me); only measured while I'm in voice. */
+	speaking = $state<Record<string, boolean>>({});
+	/** Called for each new live message or image from a peer (not history or handoff). */
+	onMessage: (() => void) | null = null;
 
 	#room;
 	#code: string;
@@ -72,6 +87,15 @@ export class Room {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#fed = new Set<string>();
 	#voiceGate = makeRateGate(10, 10_000);
+	#reactGate = makeRateGate(30, 10_000);
+	#typingGate = makeRateGate(20, 10_000);
+	// Not rendered.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	#typingSentAt = 0;
+	#sendReaction: (v: WireReaction, peerIds: string[]) => void;
+	#sendTyping: (v: boolean, peerIds: string[]) => void;
+	#stopMeter: (() => void) | null = null;
 	#local: MediaStream | null = null;
 	// Incoming streams are held until the peer is verified and we're in voice; then played. Not rendered.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -106,7 +130,7 @@ export class Room {
 		);
 
 		const chat = this.#room.makeAction<WireChat>('chat');
-		const hello = this.#room.makeAction<{ ticket: Ticket }>('hello');
+		const hello = this.#room.makeAction<{ ticket: Ticket; fun?: boolean }>('hello');
 		const history = this.#room.makeAction<WireHistoryItem[]>('history');
 		// Size and rate are checked before the transfer is accepted, so floods cost us nothing.
 		const image = this.#room.makeAction<Uint8Array>('image', {
@@ -117,12 +141,21 @@ export class Room {
 		this.#sendVoice = (v, peerId) => {
 			voice.send(v, { target: peerId }).catch(() => {});
 		};
+		const react = this.#room.makeAction<WireReaction>('react');
+		this.#sendReaction = (v, target) => {
+			react.send(v, { target }).catch(() => {});
+		};
+		const typing = this.#room.makeAction<boolean>('typing');
+		this.#sendTyping = (v, target) => {
+			typing.send(v, { target }).catch(() => {});
+		};
 		this.#sendChat = chat.send;
 		this.#sendImageBytes = (b, meta) => image.send(b, { metadata: meta });
 
 		this.#room.onPeerJoin = (peerId) => {
 			this.peers[peerId] ??= { name: PENDING, verified: false };
-			hello.send({ ticket: this.#ticket }, { target: peerId }).catch(() => {});
+			// fun: "I know typing/react". Old tabs would queue unknown actions and then drop our images.
+			hello.send({ ticket: this.#ticket, fun: true }, { target: peerId }).catch(() => {});
 			// Late joiners get what we've seen so far (theirs and others' messages, deduped by id).
 			// shortcut: images aren't relayed to late joiners (too heavy for a backlog burst).
 			const backlog = this.messages
@@ -144,6 +177,28 @@ export class Room {
 			this.#streams.delete(peerId);
 			this.#fed.delete(peerId);
 			this.#syncAudio(peerId);
+			this.#showTyping(peerId, false);
+			// Their reactions go with them (a rejoin has a new peer id and would count twice).
+			for (const m of this.messages)
+				for (const emoji of Object.keys(m.reactions ?? {}) as Reaction[])
+					m.reactions = setReaction(m.reactions, peerId, emoji, false);
+		};
+
+		// shortcut: late joiners and the pop-out handoff don't get earlier reactions.
+		react.onMessage = async (msg, { peerId }) => {
+			const r = parseReaction(msg);
+			if (!r || !this.#reactGate(peerId)) return;
+			const pending = this.#verifying.get(peerId);
+			if (!(await pending)?.verified || this.#verifying.get(peerId) !== pending) return;
+			const m = this.messages.find((x) => x.id === r.id);
+			if (m) m.reactions = setReaction(m.reactions, peerId, r.emoji, r.on);
+		};
+
+		typing.onMessage = (on, { peerId }) => {
+			if (typeof on !== 'boolean' || !this.peers[peerId]?.verified) return;
+			// "Off" always applies; "on" is rate-gated.
+			if (on && !this.#typingGate(peerId)) return;
+			this.#showTyping(peerId, on);
 		};
 
 		voice.onMessage = (msg, { peerId }) => {
@@ -180,12 +235,12 @@ export class Room {
 			this.#syncAudio(peerId);
 		};
 
-		hello.onMessage = async ({ ticket }, { peerId }) => {
+		hello.onMessage = async ({ ticket, fun }, { peerId }) => {
 			if (this.#verifying.has(peerId)) return; // one hello per peer
 			const pending = verifyTicketUser(opts.ticketKey, ticket, { code: this.#code, peerId }).then(
 				(v): Peer => {
 					const ok = !!v && (!opts.onlyUser || v.userId === opts.onlyUser);
-					return { name: ok ? v.name : UNVERIFIED, verified: ok };
+					return { name: ok ? v.name : UNVERIFIED, verified: ok, fun: fun === true };
 				}
 			);
 			this.#verifying.set(peerId, pending);
@@ -204,7 +259,8 @@ export class Room {
 			const id = cleanId(msg?.id);
 			const text = cleanText(msg?.text);
 			if (!id || !text) return;
-			this.#merge([
+			this.#showTyping(peerId, false);
+			const added = this.#merge([
 				{
 					key: newId(),
 					id,
@@ -217,6 +273,7 @@ export class Room {
 					relayed: false
 				}
 			]);
+			if (added && this.peers[peerId]?.verified) this.onMessage?.();
 		};
 
 		image.onMessage = (data, { peerId, metadata }) => {
@@ -225,7 +282,8 @@ export class Room {
 			if (!meta || !bytes || bytes.byteLength > MAX_IMAGE_BYTES) return;
 			const type = sniffImage(bytes); // the declared type is never trusted
 			if (!type || this.#seen.has(meta.id)) return;
-			this.#merge([
+			this.#showTyping(peerId, false);
+			const added = this.#merge([
 				{
 					key: newId(),
 					id: meta.id,
@@ -238,6 +296,7 @@ export class Room {
 					image: { url: blobUrl(bytes, type), w: meta.w, h: meta.h }
 				}
 			]);
+			if (added && this.peers[peerId]?.verified) this.onMessage?.();
 		};
 
 		history.onMessage = async (items, { peerId }) => {
@@ -255,11 +314,84 @@ export class Room {
 		};
 	}
 
-	/** Verified peers in voice, as `{ name, muted }` (unverified peers are never listed or played). */
+	/** Verified peers in voice (unverified peers are never listed or played). */
 	get voiceList() {
 		return Object.entries(this.voices)
 			.filter(([id]) => this.peers[id]?.verified)
-			.map(([id, muted]) => ({ name: this.peers[id].name, muted }));
+			.map(([id, muted]) => ({
+				id,
+				name: this.peers[id].name,
+				muted,
+				speaking: !muted && !!this.speaking[id]
+			}));
+	}
+
+	get selfSpeaking() {
+		return this.inVoice && !this.muted && !!this.speaking[''];
+	}
+
+	get typingNames() {
+		return Object.keys(this.typing)
+			.filter((id) => this.peers[id]?.verified)
+			.map((id) => this.peers[id].name);
+	}
+
+	/** Peers that may be sent `typing` and `react`. */
+	#funIds() {
+		return Object.keys(this.peers).filter((id) => this.peers[id].verified && this.peers[id].fun);
+	}
+
+	#showTyping(peerId: string, on: boolean) {
+		clearTimeout(this.#typingTimers.get(peerId));
+		this.#typingTimers.delete(peerId);
+		if (!on) {
+			delete this.typing[peerId];
+			return;
+		}
+		this.typing[peerId] = true;
+		this.#typingTimers.set(
+			peerId,
+			setTimeout(() => this.#showTyping(peerId, false), TYPING_EXPIRE_MS)
+		);
+	}
+
+	/** Call as the composer changes: `true` while it has text, `false` once cleared or sent. */
+	setTyping(on: boolean) {
+		const now = Date.now();
+		if (on ? now - this.#typingSentAt < TYPING_SEND_MS : !this.#typingSentAt) return;
+		this.#typingSentAt = on ? now : 0;
+		const ids = this.#funIds();
+		if (ids.length) this.#sendTyping(on, ids);
+	}
+
+	/** Adds or removes my reaction on a message (by its local key). */
+	react(key: string, emoji: Reaction) {
+		const m = this.messages.find((x) => x.key === key);
+		if (!m) return;
+		const on = !m.reactions?.[emoji]?.includes('');
+		m.reactions = setReaction(m.reactions, '', emoji, on);
+		const ids = this.#funIds();
+		if (ids.length) this.#sendReaction({ id: m.id, emoji, on }, ids);
+	}
+
+	/** Speaking levels for my mic and every peer stream being played. Read-only taps, never played. */
+	#startMeter() {
+		this.#stopMeter = startSpeakingMeter(
+			() => [
+				...(this.#local ? [['', this.#local] as const] : []),
+				...[...this.#audios].map(([id, el]) => [id, el.srcObject as MediaStream] as const)
+			],
+			(id, on) => {
+				if (on) this.speaking[id] = true;
+				else delete this.speaking[id];
+			}
+		);
+	}
+
+	#endMeter() {
+		this.#stopMeter?.();
+		this.#stopMeter = null;
+		this.speaking = {};
 	}
 
 	/** My voice state goes to verified peers only. */
@@ -340,6 +472,7 @@ export class Room {
 		this.#announce({ on: true, muted: false });
 		for (const id of Object.keys(this.voices)) this.#feed(id);
 		for (const id of this.#streams.keys()) this.#syncAudio(id);
+		this.#startMeter();
 	}
 
 	toggleMute() {
@@ -352,6 +485,7 @@ export class Room {
 	leaveVoice() {
 		const stream = this.#local;
 		if (!stream) return;
+		this.#endMeter();
 		this.#local = null;
 		this.inVoice = false;
 		this.muted = false;
@@ -407,12 +541,13 @@ export class Room {
 		}
 	}
 
+	/** True if anything new was added. */
 	#merge(incoming: ChatMessage[]) {
 		const next = mergeMessages(this.messages, incoming, this.#seen);
 		if (next === this.messages) {
 			// Duplicates: free any image URLs we made for them.
 			for (const m of incoming) if (m.image) URL.revokeObjectURL(m.image.url);
-			return;
+			return false;
 		}
 		// Images trimmed off the end of the list would otherwise stay in memory.
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup, not state
@@ -420,6 +555,7 @@ export class Room {
 		for (const m of [...this.messages, ...incoming])
 			if (m.image && !kept.has(m.key)) URL.revokeObjectURL(m.image.url);
 		this.messages = next;
+		return true;
 	}
 
 	/** Restores messages carried over from the other desktop window (sanitized like peer input). */
@@ -471,6 +607,10 @@ export class Room {
 
 	close() {
 		this.#closed = true;
+		this.#endMeter();
+		for (const t of this.#typingTimers.values()) clearTimeout(t);
+		this.#typingTimers.clear();
+		this.typing = {};
 		this.#fed.clear();
 		for (const t of this.#local?.getTracks() ?? []) t.stop();
 		this.#local = null;

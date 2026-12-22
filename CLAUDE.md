@@ -35,6 +35,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/lib/calls.remote.ts` + `src/lib/chat/call.svelte.ts` (singleton) + `src/lib/server/{call-code,ice}.ts` — 1:1 friend voice calls (ringing in Mongo `calls`, audio over trystero)
 - `src/lib/server/email.ts` (Resend over fetch; dev without `RESEND_API_KEY` logs the code), `pending-verify.ts` (binds a code to the signing-up browser)
 - `src/lib/chat/inbox.svelte.ts` + `inbox-pure.ts` + `src/lib/server/inbox{,-db}.ts` — content-free "pokes" over Nostr relays telling a user's tabs to refetch (calls, DMs, Seen)
+- `src/lib/sounds.ts` — `play(name)`, `ring(kind)` (returns stop), on/off setting; `src/lib/chat/speaking.ts` — who is talking
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
@@ -67,6 +68,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-22 — reactions, typing dots, speaking glow, sounds (Claude, via 3 agents)
+
+- **Rooms**: emoji reactions (fixed `REACTIONS` set in `protocol.ts`, chips under messages, one shared popover `reaction-picker.svelte`) and a "… is typing" line. Verified peers only, rate-gated. They're sent only to peers whose `hello` has `fun: true`: trystero queues unknown action types (64 per sender, 120s) and then drops that sender's images, so **any new trystero action needs a flag like this** or tabs from before the deploy lose images.
+- **Speaking glow** (`speaking.ts`): Web Audio analyser on my mic and played peer streams in room voice and friend calls; never connected to the speakers; muted never glows.
+- **Sounds** (`src/lib/sounds.ts`, synthesized, no files; user approved how they sound): pop for messages/DMs/friend requests, join/leave, ringtone, ringback. Settings → Sounds switch (localStorage, default on). One ringtone across tabs (Web Lock `burble:ring`, next tab takes over), none while another tab is in a call (`holdCall()`), one soft pop for a second caller. Rings capped at 45s. Unverified room peers make no sound.
+- **Calls**: a tab showing a ring polls every 2s; accept/decline also poke my own inbox so my other devices stop; a poll in flight can't bring back a declined ring, a failed decline does.
+- Verified: review (10 findings, all addressed) + E2E on memory DB: room (3 users, old and hostile clients), calls, multi-tab rings, blocked audio, light/dark 1280/375. Not verified: real microphone (`THRESHOLD` in `speaking.ts` untuned; tests used a tone), Electron, Android, a real screen reader.
+- Known: late joiners and the pop-out don't get earlier reactions; the browser may keep the ringtone silent until the first click on the page; DM pops follow the toasts (silent while the tab is hidden); another device still rings while I'm in a call here.
 
 ### 2026-12-22 — Admin button on home (Claude)
 

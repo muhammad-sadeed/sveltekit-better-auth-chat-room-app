@@ -9,6 +9,9 @@ import {
 	makeRateGate,
 	parseVoice,
 	parseImageMeta,
+	parseReaction,
+	setReaction,
+	typingLabel,
 	sniffImage,
 	mergeMessages,
 	newId,
@@ -200,5 +203,31 @@ describe('parseVoice', () => {
 		expect(parseVoice({ on: 'true', muted: false })).toBeNull();
 		expect(parseVoice({ on: true })).toBeNull();
 		expect(parseVoice(null)).toBeNull();
+	});
+});
+
+describe('reactions', () => {
+	test('parseReaction accepts only a clean id, a listed emoji and a boolean', () => {
+		const ok = { id: 'm1', emoji: '🎉', on: true };
+		expect(parseReaction({ ...ok, extra: 1 })).toEqual({ id: 'm1', emoji: '🎉', on: true });
+		expect(parseReaction({ ...ok, emoji: '💩' })).toBeNull();
+		expect(parseReaction({ ...ok, emoji: '<img>' })).toBeNull();
+		expect(parseReaction({ ...ok, id: 'a b' })).toBeNull();
+		expect(parseReaction({ ...ok, on: 'true' })).toBeNull();
+		expect(parseReaction(null)).toBeNull();
+	});
+	test('setReaction keeps one entry per person and empties to undefined', () => {
+		let r = setReaction(undefined, 'a', '👍', true);
+		r = setReaction(r, 'a', '👍', true);
+		r = setReaction(r, '', '👍', true);
+		expect(r).toEqual({ '👍': ['a', ''] });
+		r = setReaction(r, 'a', '👍', false);
+		expect(setReaction(r, '', '👍', false)).toBeUndefined();
+	});
+	test('typingLabel', () => {
+		expect(typingLabel([])).toBe('');
+		expect(typingLabel(['Ali'])).toBe('Ali is typing');
+		expect(typingLabel(['Ali', 'Sara'])).toBe('Ali and Sara are typing');
+		expect(typingLabel(['a', 'b', 'c'])).toBe('Several people are typing');
 	});
 });

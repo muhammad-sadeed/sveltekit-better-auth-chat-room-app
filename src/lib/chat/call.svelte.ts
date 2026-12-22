@@ -12,6 +12,7 @@ import {
 import { dmThread, friends } from '#lib/social.remote.ts';
 import { page } from '$app/state';
 import { inbox, pollEvery } from './inbox.svelte.ts';
+import { holdCall, play, ring } from '#lib/sounds.ts';
 
 type Status = 'ringing' | 'connecting' | 'connected';
 type Incoming = { username: string; name: string; image: string | null; startedAt: number };
@@ -24,6 +25,10 @@ const POLL_SLOW_MS = 10_000;
 const TICKET_REFRESH_MS = 5 * 60_000;
 const INCOMING_POLL_MS = 5_000;
 const INCOMING_POLL_SLOW_MS = 15_000;
+/** While a ring is showing, check often (even in a background tab) so it stops promptly. */
+const RINGING_POLL_MS = 2_000;
+/** A ring never sounds longer than the server keeps it (RING_MS in server/call-code.ts). */
+const RING_MAX_MS = 45_000;
 /** Routes showing friends() (home list, /friends, sidebar). */
 const FRIEND_ROUTES = ['/', '/friends', '/dm/[username]'];
 
@@ -57,6 +62,8 @@ class CallManager {
 	#stopEffect: (() => void) | null = null;
 	#seq = 0;
 	#answeredSeq = -1;
+	/** startedAt of the ring I declined: a poll already in flight mustn't bring it back. */
+	#declined = 0;
 
 	get muted() {
 		return this.room?.muted ?? false;
@@ -78,7 +85,10 @@ class CallManager {
 			void inbox.poke(theirs, 'call');
 			if (seq !== this.#seq) return;
 			this.#pollServer(seq);
-			if (joined) this.#answered(seq);
+			if (joined) {
+				void inbox.poke(this.#own, 'call'); // my other tabs stop ringing
+				this.#answered(seq);
+			}
 		} catch (err) {
 			if (seq === this.#seq) this.hangup(message(err, "Couldn't start the call"));
 		}
@@ -86,11 +96,13 @@ class CallManager {
 
 	async accept(username: string, name: string) {
 		if (this.friend?.username === username) return;
-		if (this.friend) await this.hangup();
 		if (this.incoming?.username === username) this.incoming = null;
+		// Not awaited: `friend` must switch in one go, or a poll in between restarts this ring.
+		if (this.friend) void this.hangup();
 		const seq = this.#begin(username, name, false);
 		try {
 			void inbox.poke((await acceptCall(username)).inbox, 'call');
+			void inbox.poke(this.#own, 'call'); // my other tabs stop ringing
 			if (seq !== this.#seq) return;
 			this.#pollServer(seq);
 			this.#answered(seq);
@@ -100,10 +112,20 @@ class CallManager {
 	}
 
 	decline(username: string) {
-		if (this.incoming?.username === username) this.incoming = null;
+		let declined = 0;
+		if (this.incoming?.username === username) {
+			declined = this.#declined = this.incoming.startedAt;
+			this.incoming = null;
+		}
 		endCall(username)
-			.then((r) => inbox.poke(r?.inbox, 'call'))
-			.catch(() => {});
+			.then((r) => {
+				void inbox.poke(this.#own, 'call');
+				return inbox.poke(r?.inbox, 'call');
+			})
+			.catch(() => {
+				// Not declined after all (offline, 429): let the ring come back.
+				if (this.#declined === declined) this.#declined = 0;
+			});
 	}
 
 	/**
@@ -203,6 +225,7 @@ class CallManager {
 				if (here && this.status !== 'connected') {
 					this.status = 'connected';
 					this.connectedAt = Date.now();
+					play('join');
 				} else if (!here && this.status === 'connected') {
 					// Not from inside the effect: hangup tears this effect root down.
 					queueMicrotask(() => {
@@ -214,6 +237,7 @@ class CallManager {
 	}
 
 	#teardown() {
+		if (this.connectedAt) play('leave');
 		for (const t of this.#timers) clearTimeout(t);
 		this.#timers = [];
 		this.#stopPoll?.();
@@ -243,7 +267,8 @@ class CallManager {
 			try {
 				await q.refresh();
 				const prev = this.incoming;
-				this.incoming = q.current?.ring ?? null;
+				const next = q.current?.ring ?? null;
+				this.incoming = next?.startedAt === this.#declined ? null : next;
 				// accept()/decline() clear `incoming` themselves; for any other vanish the server says why
 				// (answered/declined elsewhere, unfriended and sign-out are not "missed").
 				if (prev && !this.incoming && this.friend?.username !== prev.username) {
@@ -282,6 +307,44 @@ class CallManager {
 					.refresh()
 					.catch(() => {});
 		};
+		// Ringtone while someone rings me, ringback while I ring them.
+		const stopSounds = $effect.root(() => {
+			// A string, so the fresh `incoming` object of every poll doesn't restart the ringtone.
+			const alert = $derived.by(() => {
+				const from = this.incoming;
+				if (!from || skip() || this.friend?.username === from.username) return null;
+				return `${this.friend ? 'busy' : 'ring'}:${from.startedAt}`;
+			});
+			const calling = $derived(this.outgoing && !!this.friend && this.status === 'ringing');
+			$effect(() => {
+				if (!alert) return;
+				const check = setInterval(() => void poll(true), RINGING_POLL_MS);
+				let stop: (() => void) | undefined;
+				// In another call: one soft pop, not a ringtone over the conversation.
+				if (alert.startsWith('busy')) play('message');
+				else stop = ring('incoming');
+				const expire = setTimeout(() => stop?.(), RING_MAX_MS);
+				return () => {
+					clearInterval(check);
+					clearTimeout(expire);
+					stop?.();
+				};
+			});
+			$effect(() => {
+				if (!calling) return;
+				const stop = ring('outgoing');
+				const expire = setTimeout(stop, RING_MAX_MS);
+				return () => {
+					clearTimeout(expire);
+					stop();
+				};
+			});
+			// Other tabs don't ring over this tab's call. Released however the call ends.
+			const inCall = $derived(!!this.friend);
+			$effect(() => {
+				if (inCall) return holdCall();
+			});
+		});
 		// Only what a call change can affect, so poke spam can't use up the callq limit.
 		const offCall = inbox.on('call', () => {
 			if (this.friend) return this.#pollNow?.();
@@ -298,6 +361,7 @@ class CallManager {
 		addEventListener('pagehide', onHide);
 		return () => {
 			stopPoll();
+			stopSounds();
 			stopListen();
 			offCall();
 			offDm();

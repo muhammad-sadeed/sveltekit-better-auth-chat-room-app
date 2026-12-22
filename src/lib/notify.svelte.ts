@@ -6,6 +6,7 @@ import { friends } from '#lib/social.remote.ts';
 import { call } from '#lib/chat/call.svelte.ts';
 import { inbox } from '#lib/chat/inbox.svelte.ts';
 import { diffFriends, type FriendsSnapshot } from '#lib/notify-pure.ts';
+import { play } from '#lib/sounds.ts';
 
 const NOTIFY_MS = 8000;
 const POLL_MS = 30_000;
@@ -75,6 +76,7 @@ export function watchNotifications(skip: () => boolean) {
 				visible: document.visibilityState === 'visible',
 				openDm: here ?? null
 			})) {
+				if (n.kind !== 'accepted') play('message');
 				if (n.kind === 'request')
 					toast.info(`${n.name} sent you a friend request`, {
 						id: `req:${n.username}`,

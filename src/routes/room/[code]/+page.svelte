@@ -15,11 +15,14 @@
 		MessagesSquare,
 		PictureInPicture2,
 		RotateCw,
+		SmilePlus,
 		ImagePlus,
 		SendHorizontal
 	} from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
-	import { IMAGE_TYPES } from '#lib/chat/protocol.ts';
+	import { IMAGE_TYPES, REACTIONS, typingLabel, type Reaction } from '#lib/chat/protocol.ts';
+	import { play } from '#lib/sounds.ts';
+	import ReactionPicker from '#lib/components/reaction-picker.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -149,6 +152,7 @@
 			.then((ticket) => {
 				if (closed) return;
 				room = new Room({ ...data, ticket });
+				room.onMessage = () => play('message');
 				return window.desktop?.overlay?.takeHandoff(data.code).then((m) => room?.seed(m));
 			})
 			.catch((err) => {
@@ -182,6 +186,7 @@
 		const t = text.trim();
 		if (!t || !room) return;
 		room.send(t);
+		room.setTyping(false);
 		text = '';
 	}
 
@@ -199,9 +204,29 @@
 	$effect(() => {
 		if (peerCount > 0) hadPeers = true;
 	});
+	// Join/leave sounds for others, only while I'm in voice (who's already there when I join is silent).
+	let heard: string[] | null = null;
+	$effect(() => {
+		const ids = room?.inVoice ? room.voiceList.map((v) => v.id) : null;
+		if (ids && heard) {
+			if (ids.some((id) => !heard?.includes(id))) play('join');
+			if (heard.some((id) => !ids.includes(id))) play('leave');
+		}
+		heard = ids;
+	});
+
+	const typing = $derived(typingLabel(room?.typingNames ?? []));
+
+	let picker: ReactionPicker | undefined = $state();
+	const addReaction = (m: ChatMessage, button: HTMLElement) =>
+		picker?.open(button, (emoji) => room?.react(m.key, emoji));
+	/** "You, Ali" for a chip's tooltip. */
+	const who = (ids: string[]) =>
+		ids.map((id) => (id ? (room?.peers[id]?.name ?? 'Someone') : 'You')).join(', ');
+
 	// Me (if in voice) plus verified peers in voice.
 	const voiceList = $derived([
-		...(room?.inVoice ? [{ name: 'You', muted: room.muted }] : []),
+		...(room?.inVoice ? [{ name: 'You', muted: room.muted, speaking: room.selfSpeaking }] : []),
 		...(room?.voiceList ?? [])
 	]);
 	const peerNames = $derived(
@@ -409,16 +434,24 @@
 			</header>
 			{#if voiceList.length}
 				<p
-					class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-sm text-muted-foreground"
+					class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b px-4 py-2 text-sm text-muted-foreground"
 					aria-label="{voiceList.length} in voice"
 				>
 					<span class="font-medium text-foreground">{voiceList.length} in voice</span>
 					{#each voiceList as v, i (i)}
-						<span class="flex items-center gap-1">
+						<span
+							class={[
+								'-mx-1.5 -my-0.5 flex items-center gap-1 rounded-full px-1.5 py-0.5 transition-shadow',
+								v.speaking && 'shadow-[0_0_8px] ring-2 shadow-emerald-500/60 ring-emerald-500'
+							]}
+							data-speaking={v.speaking || undefined}
+						>
 							{#if v.muted}<MicOff class="size-3.5" />{:else}<Mic
 									class="size-3.5 text-emerald-500"
 								/>{/if}
-							{v.name}<span class="sr-only">{v.muted ? ' (muted)' : ' (in voice)'}</span>
+							{v.name}<span class="sr-only"
+								>{v.muted ? ' (muted)' : v.speaking ? ' (speaking)' : ' (in voice)'}</span
+							>
 						</span>
 					{/each}
 				</p>
@@ -465,43 +498,92 @@
 														{#if m.relayed}<span>· earlier</span>{/if}
 													</Message.Header>
 												{/if}
-												{#if m.image}
-													<button
-														type="button"
-														onclick={() => (viewer = m.image?.url ?? null)}
-														class={[
-															'relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none',
-															m.mine ? 'self-end' : 'self-start'
-														]}
-														style:width="{fit(m.image.w, m.image.h)}px"
-														style:aspect-ratio="{m.image.w} / {m.image.h}"
-														aria-label="Open image{m.mine ? '' : ` from ${m.name}`}"
-													>
-														<img
-															src={m.image.url}
-															alt=""
-															class={['size-full object-cover', m.pending && 'opacity-60']}
-														/>
-														{#if m.pending}
-															<span
-																class="absolute right-2 bottom-2 flex size-6 items-center justify-center rounded-full bg-background/80"
-																title="Sending"
-															>
-																<Spinner class="size-3.5" />
-															</span>
-														{/if}
-													</button>
-												{:else}
-													<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
-														<Bubble.Content
-															class={[
-																'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
-																m.mine ? 'rounded-br-md' : 'rounded-bl-md'
-															]}
+												<div
+													class={[
+														'group/msg flex items-center gap-1',
+														m.mine && 'flex-row-reverse'
+													]}
+												>
+													{#if m.image}
+														<button
+															type="button"
+															onclick={() => (viewer = m.image?.url ?? null)}
+															class="relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+															style:width="{fit(m.image.w, m.image.h)}px"
+															style:aspect-ratio="{m.image.w} / {m.image.h}"
+															aria-label="Open image{m.mine ? '' : ` from ${m.name}`}"
 														>
-															{m.text}
-														</Bubble.Content>
-													</Bubble.Root>
+															<img
+																src={m.image.url}
+																alt=""
+																class={['size-full object-cover', m.pending && 'opacity-60']}
+															/>
+															{#if m.pending}
+																<span
+																	class="absolute right-2 bottom-2 flex size-6 items-center justify-center rounded-full bg-background/80"
+																	title="Sending"
+																>
+																	<Spinner class="size-3.5" />
+																</span>
+															{/if}
+														</button>
+													{:else}
+														<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
+															<Bubble.Content
+																class={[
+																	'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
+																	m.mine ? 'rounded-br-md' : 'rounded-bl-md'
+																]}
+															>
+																{m.text}
+															</Bubble.Content>
+														</Bubble.Root>
+													{/if}
+													{#if !m.pending}
+														<button
+															type="button"
+															onclick={(e) => addReaction(m, e.currentTarget)}
+															class="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:opacity-50"
+															aria-label="Add reaction to {m.mine
+																? 'your message'
+																: `message from ${m.name}`}"
+															aria-live="off"
+															aria-haspopup="true"
+															title="Add reaction"
+														>
+															<SmilePlus class="size-4" />
+														</button>
+													{/if}
+												</div>
+												{#if m.reactions}
+													<!-- data-slot: Message.Content right-aligns it under my messages. -->
+													<!-- aria-live off: don't read chips out as new log entries. -->
+													<div
+														data-slot="reactions"
+														class="flex max-w-full flex-wrap gap-1"
+														aria-live="off"
+													>
+														{#each REACTIONS as emoji (emoji)}
+															{@const ids = m.reactions[emoji]}
+															{#if ids}
+																{@const mine = ids.includes('')}
+																{@const label = `${emoji} reaction, ${ids.length}: ${who(ids)}`}
+																<button
+																	type="button"
+																	onclick={() => room?.react(m.key, emoji as Reaction)}
+																	class={[
+																		'flex h-6 animate-in items-center gap-1 rounded-full border px-2 text-xs tabular-nums duration-200 zoom-in-50 focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none motion-reduce:animate-none',
+																		mine ? 'border-primary/60 bg-primary/10 font-medium' : 'bg-card'
+																	]}
+																	aria-pressed={mine}
+																	aria-label={label}
+																	title={label}
+																>
+																	<span>{emoji}</span>{ids.length}
+																</button>
+															{/if}
+														{/each}
+													</div>
 												{/if}
 											</Message.Content>
 										</Message.Root>
@@ -541,6 +623,21 @@
 			</MessageScroller.Root>
 		</MessageScroller.Provider>
 
+		<!-- Always takes its line, so the messages don't move when someone starts typing. -->
+		<p class="flex h-5 shrink-0 items-center gap-1.5 px-4 text-xs text-muted-foreground">
+			{#if typing}
+				<span class="flex gap-0.5" aria-hidden="true">
+					{#each [0, 150, 300] as delay (delay)}
+						<span
+							class="size-1 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none"
+							style:animation-delay="{delay}ms"
+						></span>
+					{/each}
+				</span>
+				<span class="truncate">{typing}</span>
+			{/if}
+		</p>
+
 		<form
 			onsubmit={send}
 			class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
@@ -569,6 +666,7 @@
 			</Button>
 			<Input
 				bind:value={text}
+				oninput={(e) => room?.setTyping(!!e.currentTarget.value.trim())}
 				placeholder={room ? 'Message' : 'Connecting…'}
 				aria-label="Message"
 				autocomplete="off"
@@ -599,6 +697,8 @@
 		{/if}
 	</section>
 </div>
+
+<ReactionPicker bind:this={picker} />
 
 {#if viewer}
 	<!-- Full-size image viewer: click anywhere or press Escape to close. -->

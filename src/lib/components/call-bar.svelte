@@ -20,6 +20,10 @@
 		return `${m}:${String(s % 60).padStart(2, '0')}`;
 	});
 
+	const talking = $derived(!!call.room?.voiceList.some((v) => v.speaking));
+	const meTalking = $derived(!!call.room?.selfSpeaking);
+	const glow = 'ring-2 ring-emerald-500 shadow-[0_0_8px] shadow-emerald-500/60';
+
 	// The DM page shows its own banner for that friend's ring.
 	const ring = $derived(
 		call.incoming &&
@@ -56,7 +60,11 @@
 				></span>
 				<a
 					href={resolve('/dm/[username]', { username: f.username })}
-					class="min-w-0 truncate font-medium hover:underline">{f.name}</a
+					class={[
+						'min-w-0 truncate rounded-full px-1.5 font-medium transition-shadow hover:underline',
+						talking && glow
+					]}
+					title={talking ? `${f.name} is speaking` : undefined}>{f.name}</a
 				>
 				<span class="flex-1 shrink-0 text-muted-foreground tabular-nums md:flex-none">
 					{call.status === 'connected'
@@ -68,7 +76,8 @@
 				<Button
 					variant={call.muted ? 'secondary' : 'ghost'}
 					size="icon-sm"
-					class="rounded-full text-muted-foreground"
+					class={['rounded-full text-muted-foreground', meTalking && glow]}
+					data-speaking={meTalking || undefined}
 					onclick={() => call.toggleMute()}
 					disabled={!call.room?.inVoice}
 					aria-pressed={call.muted}

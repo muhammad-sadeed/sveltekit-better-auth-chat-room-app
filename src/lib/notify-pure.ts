@@ -51,3 +51,17 @@ export function diffFriends(
 	}
 	return out;
 }
+
+/**
+ * For the open thread: the friend's newest message time, and whether it's newer than at the last
+ * look at this same friend (never on the first look, or after switching friends).
+ */
+export function friendArrival(
+	prev: { username: string; ts: number } | null,
+	username: string,
+	messages: { mine: boolean; ts: number }[]
+) {
+	const before = prev?.username === username ? prev.ts : null;
+	const ts = messages.reduce((max, m) => (m.mine ? max : Math.max(max, m.ts)), before ?? 0);
+	return { seen: { username, ts }, fresh: before !== null && ts > before };
+}
