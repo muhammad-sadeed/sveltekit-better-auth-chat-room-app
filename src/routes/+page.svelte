@@ -4,14 +4,14 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { call } from '#lib/chat/call.svelte.ts';
-	import { getUser, signOut } from '#lib/auth.remote.ts';
+	import { getUser } from '#lib/auth.remote.ts';
 	import { createRoom, joinRoom } from '#lib/rooms.remote.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
 	import { LogOut, Plus, LogIn, Shield, Users } from '@lucide/svelte';
 	import Logo from '#lib/components/logo.svelte';
+	import SignOut from '#lib/components/sign-out.svelte';
 	import { friends } from '#lib/social.remote.ts';
 	import RecentChats from '#lib/components/recent-chats.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
@@ -61,13 +61,15 @@
 
 <SsrBoundary>
 	{#snippet pending()}
-		<div class="flex min-h-screen flex-col">
-			<header class="flex items-center justify-between border-b px-6 py-3">
-				<div class="flex items-center gap-2">
+		<div
+			class="flex min-h-screen flex-col max-md:pb-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"
+		>
+			<header class="flex items-center justify-between border-b px-6 py-3 max-md:border-b-0">
+				<div class="flex items-center gap-2 max-md:h-10">
 					<Skeleton class="size-5 rounded-md" />
 					<Skeleton class="h-4 w-20" />
 				</div>
-				<div class="flex items-center gap-3">
+				<div class="flex items-center gap-3 max-md:hidden">
 					<Skeleton class="size-8 rounded-full" />
 					<Skeleton class="hidden h-4 w-16 sm:block" />
 					<Skeleton class="h-8 w-24 rounded-full" />
@@ -109,10 +111,18 @@
 		</div>
 	{/snippet}
 
-	<div class="flex min-h-screen flex-col">
+	<div class="flex min-h-screen flex-col max-md:pb-[calc(3.5rem+1px+env(safe-area-inset-bottom))]">
 		<header class="flex items-center justify-center gap-2 px-6 py-3">
+			<!-- Phones navigate with the bottom bar, so just the brand (and Admin) up here. -->
+			<a
+				href={resolve('/')}
+				aria-label="burble home"
+				class="mr-auto flex h-10 items-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:hidden"
+				><Logo wordmark /></a
+			>
+			<div class="md:hidden"><AlwaysOnTopToggle /></div>
 			<nav
-				class="flex h-14 w-96 min-w-0 items-center justify-between gap-2 rounded-2xl border bg-background px-5 shadow-sm"
+				class="flex h-14 w-96 min-w-0 items-center justify-between gap-2 rounded-2xl border bg-background px-5 shadow-sm max-md:hidden"
 			>
 				<a
 					href={resolve('/')}
@@ -128,10 +138,7 @@
 					class="flex min-w-0 items-center gap-2.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
 				>
 					<Avatar name={(await getUser()).name} image={(await getUser()).image} class="size-7" />
-					<!-- No room next to the Admin button on phones -->
-					<span class={['truncate text-sm font-medium', data.admin && 'max-sm:hidden']}
-						>{(await getUser()).name}</span
-					>
+					<span class="truncate text-sm font-medium">{(await getUser()).name}</span>
 				</a>
 
 				<div class="flex items-center gap-2">
@@ -160,25 +167,15 @@
 							<span class="sr-only">New friend requests</span>
 						{/if}
 					</Button>
-					<form
-						{...signOut.enhance(async ({ submit }) => {
-							// .updates() with nothing: no refresh of this page's queries (they 401 once signed out and flashed the error page)
-							await call.hangup(); // end any call while still signed in
-							await submit().updates();
-						})}
+					<SignOut
+						aria-label="Sign out"
+						title="Sign out"
+						variant="ghost"
+						size="icon"
+						class="size-9 rounded-lg"
 					>
-						<Button
-							type="submit"
-							aria-label="Sign out"
-							title="Sign out"
-							variant="ghost"
-							size="icon"
-							class="size-9 rounded-lg"
-							loading={signOut.pending > 0}
-						>
-							<LogOut class="size-5" />
-						</Button>
-					</form>
+						<LogOut class="size-5" />
+					</SignOut>
 				</div>
 			</nav>
 			{#if data.admin}
@@ -188,7 +185,7 @@
 					title="Admin"
 					variant="outline"
 					size="icon"
-					class="size-14 shrink-0 rounded-2xl bg-background shadow-sm"
+					class="size-14 shrink-0 rounded-2xl bg-background shadow-sm max-md:size-10 max-md:rounded-xl"
 				>
 					<Shield class="size-5" />
 				</Button>

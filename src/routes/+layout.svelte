@@ -5,6 +5,7 @@
 	import type { LayoutProps } from './$types';
 	import { Toaster, toast } from '@yusufceng1z/ding-svelte';
 	import DesktopUpdate from '#lib/components/desktop-update.svelte';
+	import BottomNav from '#lib/components/bottom-nav.svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import Logo from '#lib/components/logo.svelte';
@@ -43,6 +44,12 @@
 	const sidebar = $derived(
 		(page.route.id === '/' || page.route.id === '/dm/[username]') &&
 			!page.url.searchParams.has('overlay')
+	);
+
+	// Phone tab bar: only on the tab pages themselves (not their error pages or pop-outs).
+	const TABS = ['/', '/friends', '/settings'];
+	const tabs = $derived(
+		TABS.includes(page.route.id ?? '') && !page.error && !page.url.searchParams.has('overlay')
 	);
 
 	// Follow the app's light/dark toggle, not just the OS setting.
@@ -212,3 +219,6 @@
 		{@render children()}
 	{/if}
 </div>
+{#if tabs}
+	<BottomNav />
+{/if}
