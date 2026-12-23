@@ -69,6 +69,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — phone tabs slide, taller tab bar (Claude)
+
+- Tab bar 56 → 64px; one number, `--nav-h` in `layout.css` (page padding, toasts and scroll padding use it).
+- Between phone tabs both pages slide sideways, following the tab order (browser Back too): `onNavigate` sets `data-slide` on `<html>`, keyframes in `layout.css`. The attribute stays until the next navigation, else the page's own fade-in replays. Everything else (chats, md+) keeps the crossfade; reduced motion → no animation. Tapping the current tab animates nothing.
+- The tab bar, call bar, site banner and toasts have their own `view-transition-name` on phones, so they stay put. A new fixed/sticky element needs one too, or it slides with the page.
+- Verified: review + browser test on memory DB (directions, Back, reduced motion, 1280 unchanged, ring + banner + toast mid-slide, rapid taps). Not verified: real phones (smoothness).
+
 ### 2026-12-22 — phone bottom navigation bar (Claude, via 2 agents)
 
 - Below `md`, `/`, `/friends` and `/settings` get a fixed tab bar (`bottom-nav.svelte`, rendered by the root layout): Home, Friends (unread badge / request dot), You (avatar → Settings). Not in rooms, DMs, admin, auth pages, error pages or `?overlay`. md+ unchanged (screenshots pixel-identical).

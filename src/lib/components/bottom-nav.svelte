@@ -10,7 +10,7 @@
 	// Phone tab bar (below md). No polling of its own: home and /friends poll friends(), and the
 	// notification watcher (notify.svelte.ts) does elsewhere.
 	const tab =
-		'group flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=page]:font-semibold aria-[current=page]:text-foreground';
+		'group flex min-h-(--nav-h) flex-col items-center justify-center gap-1 text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=page]:font-semibold aria-[current=page]:text-foreground';
 	const icon =
 		'relative flex h-7 w-14 items-center justify-center rounded-full transition-colors group-aria-[current=page]:bg-muted';
 	const current = (id: string) => (page.route.id === id ? 'page' : undefined);

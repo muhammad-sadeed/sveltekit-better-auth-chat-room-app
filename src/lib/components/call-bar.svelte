@@ -44,7 +44,7 @@
 {#if call.friend || ring}
 	<div
 		bind:offsetHeight={barH}
-		class="sticky top-0 z-50 flex flex-col border-b bg-card md:fixed md:top-2 md:left-1/2 md:w-max md:max-w-[calc(100%-2rem)] md:-translate-x-1/2 md:gap-1 md:border-0 md:bg-transparent"
+		class="sticky top-0 z-50 flex flex-col border-b bg-card max-md:[view-transition-name:call-bar] md:fixed md:top-2 md:left-1/2 md:w-max md:max-w-[calc(100%-2rem)] md:-translate-x-1/2 md:gap-1 md:border-0 md:bg-transparent"
 	>
 		{#if call.friend}
 			{@const f = call.friend}

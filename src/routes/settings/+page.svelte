@@ -107,7 +107,7 @@
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
 <main
-	class="mx-auto flex w-full max-w-xl animate-in flex-col gap-6 px-6 py-10 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none max-md:pb-[calc(6rem+env(safe-area-inset-bottom))]"
+	class="mx-auto flex w-full max-w-xl animate-in flex-col gap-6 px-6 py-10 duration-300 fill-mode-both fade-in slide-in-from-bottom-1 motion-reduce:animate-none max-md:pb-[calc(var(--nav-h)+2.5rem+env(safe-area-inset-bottom))]"
 >
 	<div class="flex items-center gap-3">
 		<Button
