@@ -25,15 +25,22 @@ export async function GET({ url, cookies, request, getClientAddress }) {
 		return fail(400, 'Open this from the Burble app.');
 
 	const token = url.searchParams.get('token') ?? '';
-	const userId = HANDOFF_TOKEN.test(token) ? await consumeHandoff(token) : null;
+	const from = HANDOFF_TOKEN.test(token) ? await consumeHandoff(token) : null;
 	const ctx = await auth.$context;
-	if (!userId || !(await ctx.internalAdapter.findUserById(userId)))
+	if (!from || !(await ctx.internalAdapter.findUserById(from.userId)))
 		return fail(400, 'This sign-in link expired or was already used. Open the bubble again.');
 
-	const session = await ctx.internalAdapter.createSession(userId, false, {
-		ipAddress: getClientAddress(),
-		userAgent: request.headers.get('user-agent') ?? ''
-	});
+	const session = await ctx.internalAdapter.createSession(
+		from.userId,
+		false,
+		{
+			ipAddress: getClientAddress(),
+			userAgent: request.headers.get('user-agent') ?? '',
+			// Deleting an account may ask for a recent sign-in, and this isn't one.
+			createdAt: from.signedInAt
+		},
+		true // or better-auth sets createdAt to now
+	);
 	// Same cookie better-auth's setSessionCookie writes (signed token, its name and attributes).
 	const { name, attributes } = ctx.authCookies.sessionToken;
 	cookies.set(name, signCookieValue(session.token, ctx.secret), {

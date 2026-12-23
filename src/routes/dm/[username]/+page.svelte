@@ -9,6 +9,8 @@
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import {
 		ArrowLeft,
+		Ban,
+		EllipsisVertical,
 		ImageOff,
 		ImagePlus,
 		MessagesSquare,
@@ -24,6 +26,8 @@
 		PhoneOff,
 		X
 	} from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ComposerInput from '#lib/components/composer-input.svelte';
@@ -572,11 +576,30 @@
 							variant="ghost"
 							size="icon-sm"
 							class="text-muted-foreground"
-							aria-label="Report @{thread.friend.username}"
-							title="Report user"
-							onclick={() => report?.show({ kind: 'user', username: thread.friend.username })}
+							aria-label="More for @{thread.friend.username}"
+							aria-haspopup="true"
+							title="More"
+							onclick={(e) => {
+								const { username } = thread.friend;
+								menu?.open(e.currentTarget, {
+									label: `Options for @${username}`,
+									items: [
+										{
+											label: 'Report',
+											icon: Flag,
+											run: () => report?.show({ kind: 'user', username })
+										},
+										{
+											label: 'Block',
+											icon: Ban,
+											run: () => report?.show({ kind: 'block', username })
+										}
+									],
+									focus: true
+								});
+							}}
 						>
-							<Flag />
+							<EllipsisVertical />
 						</Button>
 					</div>
 				</header>
@@ -965,7 +988,7 @@
 	</section>
 </div>
 
-<ReportDialog bind:this={report} />
+<ReportDialog bind:this={report} onblock={() => void goto(resolve('/friends'))} />
 <MessageMenu bind:this={menu} />
 <ReactionPicker bind:this={picker} />
 <PhotoViewer bind:src={viewer} />

@@ -31,7 +31,11 @@ const polled = () => {
  * nobody can poke me before we're friends. Being unfriended is never announced.
  * Returns the cleanup.
  */
-export function watchNotifications(skip: () => boolean) {
+export function watchNotifications(quiet: () => boolean) {
+	// A moment after the page changed: a query first read in the same update as a navigation leaves
+	// these effects with the previous page's `quiet()` for good (Svelte's async mode).
+	let off = $state(true);
+	const skip = () => off;
 	const q = friends();
 	let prev: FriendsSnapshot | null = null;
 	/**
@@ -55,8 +59,12 @@ export function watchNotifications(skip: () => boolean) {
 
 	const stopEffect = $effect.root(() => {
 		$effect(() => {
-			const off = skip();
-			const cur = q.current;
+			const next = quiet();
+			const t = setTimeout(() => (off = next));
+			return () => clearTimeout(t);
+		});
+		$effect(() => {
+			const cur = off ? null : q.current; // reading it asks the server, which sends the signed out to /login
 			if (off) {
 				prev = null;
 				ready = false;

@@ -1,8 +1,18 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/errors.ts';
-	import { badge } from '#lib/chat/dm.ts';
+	import { ENDED_DAYS, badge } from '#lib/chat/dm.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
-	import { ArrowLeft, Check, Flag, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
+	import {
+		ArrowLeft,
+		Ban,
+		Check,
+		EllipsisVertical,
+		Flag,
+		MessageSquare,
+		UserMinus,
+		UserPlus,
+		X
+	} from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -14,6 +24,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
+	import MessageMenu from '#lib/components/message-menu.svelte';
 	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
@@ -21,6 +32,7 @@
 		myUsername,
 		setUsername,
 		friends,
+		recentlyEnded,
 		addFriend,
 		respondFriend,
 		removeFriend
@@ -40,7 +52,13 @@
 		});
 	const decline = (p: Person) =>
 		run(respondFriend({ username: p.username, accept: false }), () =>
-			toast.success('Request declined')
+			toast.success('Request declined', {
+				duration: 8000,
+				action: {
+					label: 'Block',
+					onClick: () => void report?.show({ kind: 'block', username: p.username })
+				}
+			})
 		);
 	const cancel = (p: Person) =>
 		run(respondFriend({ username: p.username, accept: false }), () =>
@@ -50,14 +68,30 @@
 		run(removeFriend(p.username), () => toast.success(`Removed ${p.name} from friends`));
 
 	let report: ReportDialog | undefined = $state();
+	let menu: MessageMenu | undefined = $state();
+	const more = (button: HTMLElement, { username, name }: Person) =>
+		menu?.open(button, {
+			label: `Options for @${username}`,
+			items: [
+				{
+					label: 'Remove friend',
+					icon: UserMinus,
+					run: () =>
+						confirm(
+							`Remove @${username}? Your chat disappears for both of you. We keep it hidden for up to ${ENDED_DAYS} days in case one of you reports it.`
+						) && remove({ username, name })
+				},
+				{ label: 'Report', icon: Flag, run: () => report?.show({ kind: 'user', username }) },
+				{ label: 'Block', icon: Ban, run: () => report?.show({ kind: 'block', username }) }
+			],
+			focus: true
+		});
 
 	// New messages and requests show up without a reload (no push channel; poll while visible).
 	onMount(() => {
 		const poll = () => {
 			if (document.visibilityState === 'visible')
-				friends()
-					.refresh()
-					.catch(() => {});
+				for (const q of [friends(), recentlyEnded()]) q.refresh().catch(() => {});
 		};
 		const timer = setInterval(poll, 10_000);
 		document.addEventListener('visibilitychange', poll);
@@ -81,7 +115,7 @@
 
 <ChatBackdrop class="absolute inset-0 -z-10" />
 
-{#snippet person(p: { username: string; name: string; image: string | null; online?: boolean })}
+{#snippet person(p: { username: string; name: string; image?: string | null; online?: boolean })}
 	<Avatar name={p.name} image={p.image} online={p.online} />
 	<span class="flex min-w-0 flex-1 flex-col">
 		<span class="truncate text-sm font-medium">{p.name}</span>
@@ -141,6 +175,7 @@
 			</Card.Root>
 		{:else}
 			{@const list = await friends()}
+			{@const ended = await recentlyEnded()}
 			<p class="-mt-4 text-sm text-muted-foreground">
 				You're <span class="font-medium text-foreground">@{me}</span>
 			</p>
@@ -244,23 +279,12 @@
 							size="icon-sm"
 							variant="ghost"
 							class="text-muted-foreground"
-							aria-label="Report @{p.username}"
-							title="Report"
-							onclick={() => report?.show({ kind: 'user', username: p.username })}
+							aria-label="More for @{p.username}"
+							aria-haspopup="true"
+							title="More"
+							onclick={(e) => more(e.currentTarget, p)}
 						>
-							<Flag />
-						</Button>
-						<Button
-							size="icon-sm"
-							variant="ghost"
-							class="text-muted-foreground"
-							aria-label="Remove friend"
-							title="Remove friend (deletes your messages)"
-							onclick={() =>
-								confirm(`Remove @${p.username}? Your messages with them are deleted too.`) &&
-								remove(p)}
-						>
-							<UserMinus />
+							<EllipsisVertical />
 						</Button>
 					</div>
 				{:else}
@@ -288,8 +312,33 @@
 					{/each}
 				</section>
 			{/if}
+
+			{#if ended.length}
+				<section class="flex flex-col gap-2">
+					<h2 class="text-sm font-medium text-muted-foreground">Recently ended chats</h2>
+					{#each ended as p (p.id)}
+						<div class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
+							{@render person(p)}
+							<Button
+								size="sm"
+								variant="ghost"
+								class="text-muted-foreground"
+								aria-label="Report @{p.username}"
+								onclick={() => report?.show({ kind: 'user', username: p.username, id: p.id })}
+							>
+								<Flag />
+								Report
+							</Button>
+						</div>
+					{/each}
+					<p class="text-xs text-muted-foreground">
+						Listed for {ENDED_DAYS} days, so you can still report someone
+					</p>
+				</section>
+			{/if}
 		{/if}
 	</SsrBoundary>
 </main>
 
 <ReportDialog bind:this={report} />
+<MessageMenu bind:this={menu} />

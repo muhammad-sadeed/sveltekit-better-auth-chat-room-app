@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { returnPath } from './after-login.ts';
+import { loginPath, returnPath } from './after-login.ts';
 
 test('returnPath accepts only known in-app pages', () => {
 	for (const ok of ['/room/PFA9479MJ6', '/room/abc234', '/dm/sara_1', '/friends', '/settings'])
@@ -19,4 +19,10 @@ test('returnPath accepts only known in-app pages', () => {
 		'/friends/'
 	])
 		expect(returnPath(bad)).toBeNull();
+});
+
+test('loginPath: pop-outs get their own page, nothing from the query gets through', () => {
+	for (const s of ['?overlay=1', '?overlay', '?x=//evil.com&overlay=/login'])
+		expect(loginPath(s)).toBe('/signed-out?overlay=1');
+	for (const s of ['', '?x=overlay', '?next=//evil.com']) expect(loginPath(s)).toBe('/login');
 });

@@ -12,6 +12,9 @@ const vapid = vapidKeys(BETTER_AUTH_SECRET);
 /** Browsers subscribe with this (applicationServerKey). */
 export const pushKey = vapid.publicKey;
 
+/** How long a sign-in lasts without use (better-auth's session, set in auth.ts, which imports this file). */
+export const SESSION_SEC = 30 * 24 * 3600;
+
 /** Browsers that want notifications. A browser has one owner: whoever signed in there last. */
 export const pushSubs = db.collection<{
 	_id: string; // sha256 of the endpoint
@@ -21,9 +24,15 @@ export const pushSubs = db.collection<{
 	endpoint: string;
 	p256dh: string;
 	auth: string;
+	/** Last renewed: by a page load, or with its session (see auth.ts). */
 	at: Date;
 }>('pushSubs');
-ensureIndexes(pushSubs, [{ key: { userId: 1, at: -1 } }, { key: { sid: 1 } }]);
+ensureIndexes(pushSubs, [
+	{ key: { userId: 1, at: -1 } },
+	{ key: { sid: 1 } },
+	// Sessions expire this long after they were last extended, without telling anyone.
+	{ key: { at: 1 }, expireAfterSeconds: SESSION_SEC }
+]);
 
 const MAX_PER_USER = 10;
 export const subId = (endpoint: string) => createHash('sha256').update(endpoint).digest('hex');

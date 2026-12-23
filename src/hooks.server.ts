@@ -7,6 +7,7 @@ import { getSiteConfig } from '#lib/server/site.ts';
 import { DB_DOWN, isDbDown } from '#lib/server/mongo.ts';
 import { startAscii } from '#lib/ascii.ts';
 import { AFTER_LOGIN, returnPath } from '#lib/server/after-login.ts';
+import { LEGAL_PAGES } from '#lib/legal.ts';
 
 export async function handle({ event, resolve }) {
 	let session;
@@ -39,12 +40,12 @@ export async function handle({ event, resolve }) {
 	// Routes may ask for stricter (e.g. /api/handoff: no-referrer).
 	if (!response.headers.has('Referrer-Policy'))
 		response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-	// /login's HTML has no user data (only the site banner), so Vercel's CDN may serve it from the
+	// These pages' HTML has no user data (only the site banner), so Vercel's CDN may serve it from the
 	// visitor's edge region. Only signed-out renders without cookies set are stored; the banner lags
 	// up to 15 s (+ one stale view in the next minute while it refreshes). Browsers don't see this header.
 	if (
 		event.request.method === 'GET' &&
-		event.url.pathname === '/login' &&
+		['/login', ...LEGAL_PAGES].includes(event.url.pathname) &&
 		!event.url.search &&
 		!event.isDataRequest &&
 		!event.isRemoteRequest &&
@@ -76,7 +77,7 @@ async function gate(event: RequestEvent) {
 		event.route.id !== null &&
 		!pathname.startsWith('/api/') &&
 		!pathname.startsWith('/.well-known/');
-	if (!page) return;
+	if (!page || LEGAL_PAGES.includes(pathname)) return;
 	const on = (p: string) => pathname === p || pathname === p + '/';
 	const get = event.request.method === 'GET';
 	if (!user) {
@@ -138,7 +139,7 @@ const OPEN_REMOTE = new Set([
 
 /**
  * Maintenance mode (set in /admin): non-admins get a 503. Pages: everything except /login,
- * /verify, /forgot and /reset (admins sign in / recover there). Remote functions: only for signed-in
+ * /verify, /forgot and /reset (admins sign in / recover there), /privacy and /terms. Remote functions: only for signed-in
  * non-admins, except OPEN_REMOTE. /api (auth callbacks) is untouched.
  */
 async function maintenance(event: RequestEvent): Promise<Response | undefined> {
@@ -161,7 +162,9 @@ async function maintenance(event: RequestEvent): Promise<Response | undefined> {
 		error(503, message);
 	}
 	if (event.route.id === null) return;
-	if (['/login', '/verify', '/forgot', '/reset'].includes(pathname) && (!id || allowed)) return;
+	// /signed-out: where pop-outs land (their window has no close button of its own).
+	const open = ['/login', '/verify', '/forgot', '/reset', '/signed-out', ...LEGAL_PAGES];
+	if (open.includes(pathname) && (!id || allowed)) return;
 	if (event.isDataRequest) error(503, message);
 	return new Response(maintenancePage(message), {
 		status: 503,

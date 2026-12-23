@@ -148,6 +148,11 @@ export const startCall = command(username, async (name) => {
 			{ $set: fresh, $unset: { acceptedAt: '', ended: '', rung: '' } },
 			{ upsert: true }
 		);
+		// Unfriended or blocked since the check above: don't leave a ring behind.
+		if (!(await friendOf(user.id, name))) {
+			await calls.deleteOne({ _id: pair, nonce: fresh.nonce });
+			error(404, 'Not friends');
+		}
 		ring({ _id: pair, ...fresh }, user.name);
 		return done(false);
 	} catch (e) {
@@ -195,7 +200,7 @@ export const callTicket = command(
 		return {
 			code,
 			roomKey: roomKeyOf(code),
-			iceServers: iceServersFor(user.id),
+			iceServers: iceServersFor(),
 			ticketKey: ticketSigner.publicKey,
 			ticket: ticketSigner.sign({
 				code,

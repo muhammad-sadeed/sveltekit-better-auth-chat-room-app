@@ -4,7 +4,7 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { auth } from '#lib/server/auth.ts';
 import { avatars } from '#lib/server/avatars.ts';
-import { reportPhotos } from '#lib/server/dm-photos.ts';
+import { REPORT_PHOTO_DAYS, reportPhotos } from '#lib/server/dm-photos.ts';
 import { adminlog, isAdmin, logAdmin, requireAdmin } from '#lib/server/admin.ts';
 import {
 	docJson,
@@ -15,15 +15,16 @@ import {
 	usersFilter,
 	valueCandidates
 } from '#lib/server/admin-pure.ts';
+import { deleteUserFully } from '#lib/server/delete-user.ts';
 import { PROTECTED, collectionOf, idFilter } from '#lib/server/admin-db.ts';
 import { getSiteConfig, setSiteConfig } from '#lib/server/site.ts';
 import { db } from '#lib/server/mongo.ts';
 import { pushSubs } from '#lib/server/push.ts';
-import { reports } from '#lib/server/reports.ts';
+import { reports, type Report } from '#lib/server/reports.ts';
 import { ROOM_CODE, rooms } from '#lib/server/rooms.ts';
 import {
 	HOLD_DAYS,
-	deleteSocial,
+	blocks,
 	eraseMessage,
 	friendships,
 	profiles,
@@ -178,7 +179,7 @@ export const adminUser = query(userIdArg, async (id) => {
 	requireAdmin();
 	const doc = await loadUser(id);
 	const ctx = await auth.$context;
-	const [profile, providers, sessions, friends, roomCount, reportsAgainst, reportsBy] =
+	const [profile, providers, sessions, friends, roomCount, reportsAgainst, reportsBy, blockedBy] =
 		await Promise.all([
 			profiles.findOne({ _id: id }),
 			providersOf(id),
@@ -186,7 +187,8 @@ export const adminUser = query(userIdArg, async (id) => {
 			friendships.countDocuments({ users: id, status: 'accepted' }),
 			rooms.countDocuments({ ownerId: id }),
 			reports.countDocuments({ targetUserId: id }),
-			reports.countDocuments({ reporterId: id })
+			reports.countDocuments({ reporterId: id }),
+			blocks.countDocuments({ to: id })
 		]);
 	return {
 		id,
@@ -208,19 +210,10 @@ export const adminUser = query(userIdArg, async (id) => {
 		rooms: roomCount,
 		reportsAgainst,
 		reportsBy,
+		blockedBy,
 		lastSeen: profile?.lastSeen ? profile.lastSeen.getTime() : null
 	};
 });
-
-/** Full account deletion: user, sessions, accounts, owned rooms, social data. */
-async function deleteUserFully(id: string) {
-	const ctx = await auth.$context;
-	await ctx.internalAdapter.deleteUser(id);
-	// The user is already gone: a cleanup failure is logged, not thrown, so the delete still gets audited.
-	await Promise.all([rooms.deleteMany({ ownerId: id }), deleteSocial(id)]).catch((e) =>
-		console.error('Admin delete cleanup failed:', id, e)
-	);
-}
 
 export const adminDeleteUser = command(userIdArg, async (id) => {
 	const admin = requireAdmin();
@@ -337,10 +330,16 @@ export const adminReports = query(
 				)
 				.toArray(),
 			usernames(ids),
-			reportPhotos.distinct('_id', { _id: { $in: docs.flatMap((d) => d.message?.photo ?? []) } })
+			reportPhotos.distinct('_id', {
+				_id: {
+					$in: docs.flatMap((d) =>
+						[d.message, ...(d.messages ?? [])].flatMap((m) => m?.photo ?? [])
+					)
+				}
+			})
 		]);
 		const nameMap = new Map(names.map((n) => [n._id.toString(), String(n.name ?? '')]));
-		/** Null: the message had a photo, but its copy expired or was never made. */
+		/** Null: the message had a photo, but its copy was never made or is deleted by now. */
 		const photoOf = (id?: string | null) => (id && !photos.includes(id) ? null : id);
 		const who = (id?: string) =>
 			id
@@ -362,23 +361,56 @@ export const adminReports = query(
 				message: d.message
 					? { text: d.message.text, ts: d.message.ts.getTime(), photo: photoOf(d.message.photo) }
 					: undefined,
-				messageDeleted: d.messageDeleted ?? false
+				messageDeleted: d.messageDeleted ?? false,
+				/** Theirs, newest first, attached by the reporter. */
+				messages: d.messages?.map((m) => ({
+					text: m.text,
+					ts: m.ts.getTime(),
+					photo: photoOf(m.photo)
+				}))
 			}))
 		};
 	}
 );
 
+/**
+ * Copied photos go a day after no open report shows them any more (time to reopen it), so resolving
+ * reports makes room for new ones. Reopened: back to the usual time.
+ */
+async function dateCopies({ status, message, messages, createdAt }: Report) {
+	const ids = [message, ...(messages ?? [])].flatMap((m) => m?.photo ?? []);
+	if (!ids.length) return;
+	const DAY = 24 * 3600 * 1000;
+	if (status === 'open') {
+		const expiresAt = new Date(createdAt.getTime() + REPORT_PHOTO_DAYS * DAY);
+		return void (await reportPhotos.updateMany({ _id: { $in: ids } }, { $max: { expiresAt } }));
+	}
+	const shown = { $in: ids };
+	const open = await reports
+		.find({ status: 'open', $or: [{ 'message.photo': shown }, { 'messages.photo': shown }] })
+		.toArray();
+	const needed = open.flatMap((r) =>
+		[r.message, ...(r.messages ?? [])].flatMap((m) => m?.photo ?? [])
+	);
+	await reportPhotos.updateMany(
+		{ _id: { $in: ids.filter((id) => !needed.includes(id)) } },
+		{ $min: { expiresAt: new Date(Date.now() + DAY) } }
+	);
+}
+
 export const adminSetReportStatus = command(
 	z.object({ id: z.string(), status: z.enum(['open', 'resolved']) }),
 	async ({ id, status }) => {
 		const admin = requireAdmin();
-		const res = await reports.updateOne(
+		const report = await reports.findOneAndUpdate(
 			{ _id: oid(id) },
 			status === 'resolved'
 				? { $set: { status, resolvedAt: new Date() } }
-				: { $set: { status }, $unset: { resolvedAt: '' } }
+				: { $set: { status }, $unset: { resolvedAt: '' } },
+			{ returnDocument: 'after' }
 		);
-		if (!res.matchedCount) error(404, 'Not found');
+		if (!report) error(404, 'Not found');
+		await dateCopies(report);
 		await logAdmin(admin.id, `report:${status}`, null, id);
 		await adminStats().refresh();
 	}
@@ -507,6 +539,7 @@ export const adminDeleteReportedMessage = command(z.string().max(100), async (id
 		{ _id: report._id },
 		{ $set: { messageDeleted: true, status: 'resolved', resolvedAt: new Date() } }
 	);
+	await dateCopies({ ...report, status: 'resolved' });
 	await logAdmin(admin.id, 'deleteMessage', report.message.from, id);
 	await adminStats().refresh();
 	return { deleted };
