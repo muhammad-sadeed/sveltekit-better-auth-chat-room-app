@@ -69,6 +69,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — phone polish: friend rows, room code box (Claude)
+
+- Friends page below `md`: the Message button is icon-only (label kept for screen readers), so names have room. md+ unchanged.
+- Home: the room code input is as tall as the sample code above it (44px), and keeps its large text on md+.
+
 ### 2026-12-23 — phone tabs slide, taller tab bar (Claude)
 
 - Tab bar 56 → 64px; one number, `--nav-h` in `layout.css` (page padding, toasts and scroll padding use it).
