@@ -5,5 +5,6 @@ import { isAdmin } from '#lib/server/admin.ts';
 // letting getUser() redirect mid-render).
 export function load({ locals }) {
 	if (!locals.user) redirect(307, '/login');
-	return { admin: isAdmin(locals.user.id) }; // only shows the Admin button; /admin checks for itself
+	// `admin` only shows the Admin button (/admin checks for itself); `userId` keys the Rejoin memory.
+	return { admin: isAdmin(locals.user.id), userId: locals.user.id };
 }

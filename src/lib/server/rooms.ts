@@ -7,8 +7,7 @@ const ROOM_EMPTY_MS = 30 * 60 * 1000;
 /** Only for rooms without `expiresAt` (made before it existed): they keep the old rule until next opened. */
 const ROOM_IDLE_TTL_SECONDS = 30 * 24 * 3600;
 
-/** Accepts old 6-char and new 10-char codes. */
-export const ROOM_CODE = /^[A-Z2-9]{6,10}$/;
+export { ROOM_CODE } from '../room-code.ts';
 
 export const rooms = db.collection<{
 	_id: string;

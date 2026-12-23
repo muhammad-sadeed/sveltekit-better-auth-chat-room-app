@@ -225,5 +225,12 @@ html.overlay body {
 
 /* Rooms and DMs: toasts sit above the message box instead of covering it. */
 body:has([data-composer]) .tst-viewport[data-position^='bottom'] .tst-slot {
-	bottom: calc(var(--tst-pad) + 4rem + 1px + env(safe-area-inset-bottom, 0px));
+	bottom: calc(var(--tst-pad) + var(--composer-h, 4rem) + env(safe-area-inset-bottom, 0px));
+}
+
+/* Android resizes the page for the keyboard: the tab bar would sit on top of it while typing. */
+@media (hover: none) {
+	html:has(:is(textarea, input:not([type='checkbox'], [type='file'])):focus) [data-bottom-nav] {
+		display: none;
+	}
 }

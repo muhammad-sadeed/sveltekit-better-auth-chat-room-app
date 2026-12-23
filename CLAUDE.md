@@ -69,6 +69,19 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — polish 2: links, multi-line, long press, invites, who's here, rejoin (Claude, via 2 agents)
+
+- **Links** (`chat/links.ts`, `message-text.svelte`): http(s) only, text = destination, URLs with a username refused, 20 per message. Burble's own links open in the same window (a second Electron window would join as a second peer) and are plain text in the pop-out/bubble.
+- **Composer** (`composer-input.svelte`): auto-growing textarea. Mouse: Enter sends, Shift+Enter new line. Touch: Enter is a new line. Viewport has `interactive-widget=resizes-content`.
+- **Press and hold** on touch (`longpress.ts`, `message-menu.svelte`, `popover="manual"`: an `auto` one closes on the release of the press that opened it): react, Reply, Copy; Report in DMs. The old buttons stay focusable for screen readers.
+- **Invite** shares or copies `/room/<code>`; the join box takes a pasted link from any origin, only the code is used (`room-code.ts`).
+- **Who's here** (`people-list.svelte`, `chat/people.ts`): one row per `@username` even with several tabs; "N people here" counts other people only. A peer that sends no `hello` for 5s shows as "Unverified peer". `friend-action.svelte` is shared with the name menu.
+- **Rejoin** chip on home for 25 min after I was last in a room (`last-room.ts`, localStorage per user id; `+page.server.ts` returns `userId`). The room 404 explains closed rooms and drops the entry.
+- `room/[code]/+layout.svelte` keys the page on the code: going straight from one room to another (invite link in a chat) used to keep the old room connected under the new header.
+- `openMenu` takes a getter: an attachment that reads the message re-attaches on every poll and drops the press.
+- Toasts follow the composer's real height (`--composer-h`, `composer-height.ts`). The tab bar hides while typing on touch.
+- Verified: review (10 findings, fixed) + E2E on memory DB (chat 45, rooms 46, review fixes 13). Not verified: real phones (long press, keyboard, share sheet), Safari/Firefox, Electron, Android bubble, screen readers.
+
 ### 2026-12-23 — polish 1: small bugs before new features (Claude, via 1 agent)
 
 - **DM drafts** are kept per friend (`drafts` on the DM page, which is reused between chats; a Map, since `@constructor` is a valid username): a half-typed message used to follow you into the next chat. A failed send goes back to its own friend's draft.

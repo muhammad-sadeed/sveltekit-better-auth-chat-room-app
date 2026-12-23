@@ -19,6 +19,7 @@
 		SmilePlus,
 		ImagePlus,
 		SendHorizontal,
+		Share2,
 		X
 	} from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
@@ -27,11 +28,13 @@
 		REACTIONS,
 		mentionAt,
 		mentions,
-		splitMentions,
 		typingLabel,
 		type Reaction
 	} from '#lib/chat/protocol.ts';
 	import PersonMenu from '#lib/components/person-menu.svelte';
+	import PeopleList from '#lib/components/people-list.svelte';
+	import { peopleHere, voiceByName } from '#lib/chat/people.ts';
+	import { forgetRoom, saveLastRoom } from '#lib/last-room.ts';
 	import MessageQuote from '#lib/components/message-quote.svelte';
 	import { play } from '#lib/sounds.ts';
 	import { dayLabel } from '#lib/chat/day.ts';
@@ -41,7 +44,11 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import ComposerInput from '#lib/components/composer-input.svelte';
+	import MessageText from '#lib/components/message-text.svelte';
+	import MessageMenu from '#lib/components/message-menu.svelte';
+	import { longpress } from '#lib/longpress.ts';
+	import { composerHeight } from '#lib/composer-height.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
@@ -98,12 +105,17 @@
 	}
 
 	/** Android: hand the room to the native floating bubble, signed in via a one-time token. */
+	let handedOff = false;
 	async function bubble() {
 		try {
 			const token = await mintHandoff();
 			location.href = `intent://bubble?room=${data.code}&handoff=${encodeURIComponent(token)}#Intent;scheme=p2pchat;package=com.muhammadsadeed.p2pchat;end`;
 			// Leave the room here, or this tab and the bubble show up as two peers.
-			setTimeout(() => goto(resolve('/')), 800);
+			setTimeout(() => {
+				handedOff = true;
+				forgetRoom(data.code); // still in it, over there: home shouldn't offer Rejoin
+				void goto(resolve('/'));
+			}, 800);
 		} catch {
 			toast.error("Couldn't open the chat bubble. Try again.");
 		}
@@ -207,6 +219,7 @@
 					checkedAt = Date.now();
 					if (exists) return;
 					roomGone = true;
+					forgetRoom(code);
 					stopCheckIns();
 				})
 				.catch(() => {}) // the next one retries
@@ -230,7 +243,20 @@
 		addEventListener('offline', setOnline);
 		const seen = () => document.visibilityState === 'visible' && (titleAlert = '');
 		document.addEventListener('visibilitychange', seen);
+		// Home offers "Rejoin" from this: note that I was here, up to the moment I go.
+		const userId = data.me.id;
+		const remember = () => {
+			if (!roomGone && !handedOff) saveLastRoom(userId, code);
+		};
+		remember();
+		const rememberTimer = setInterval(remember, 30_000);
+		document.addEventListener('visibilitychange', remember);
+		addEventListener('pagehide', remember);
 		return () => {
+			remember();
+			clearInterval(rememberTimer);
+			document.removeEventListener('visibilitychange', remember);
+			removeEventListener('pagehide', remember);
 			document.removeEventListener('visibilitychange', seen);
 			clearTimeout(flashTimer);
 			closed = true;
@@ -264,7 +290,7 @@
 		!m.mine && (!!target(m)?.mine || mentions(m.text, data.me.name));
 
 	let replyTo: ChatMessage | undefined = $state.raw();
-	let composer: HTMLInputElement | null = $state(null);
+	let composer: HTMLTextAreaElement | null = $state(null);
 	function reply(m: ChatMessage) {
 		replyTo = m;
 		composer?.focus();
@@ -360,7 +386,27 @@
 		}
 	}
 
-	const peerCount = $derived(room?.peerCount ?? 0);
+	/** Share sheet on touch devices, otherwise the link goes to the clipboard. */
+	async function invite() {
+		const url = `${location.origin}/room/${data.code}`;
+		if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+			try {
+				return await navigator.share({ title: 'Burble', url });
+			} catch (e) {
+				if (e instanceof Error && e.name === 'AbortError') return; // closed the share sheet
+			}
+		}
+		try {
+			await navigator.clipboard.writeText(url);
+			toast.success('Invite link copied');
+		} catch {
+			toast.error(`Couldn't copy. Link is ${url}`);
+		}
+	}
+
+	// People, not connections: two tabs are one person, and my own other tab is nobody new.
+	const people = $derived(peopleHere(room?.peers ?? {}, data.me.name));
+	const peerCount = $derived(people.length);
 	$effect(() => {
 		if (peerCount > 0) hadPeers = true;
 	});
@@ -385,16 +431,17 @@
 	const who = (ids: string[]) =>
 		ids.map((id) => (id ? (room?.peers[id]?.name ?? 'Someone') : 'You')).join(', ');
 
-	// Me (if in voice) plus verified peers in voice.
+	// Me (if in voice) plus verified people in voice. My other tab shows only while this one is out.
 	const voiceList = $derived([
 		...(room?.inVoice ? [{ name: 'You', muted: room.muted, speaking: room.selfSpeaking }] : []),
-		...(room?.voiceList ?? [])
+		...voiceByName(room?.voiceList ?? []).filter((v) => !(room?.inVoice && v.name === data.me.name))
 	]);
-	const peerNames = $derived(
-		Object.values(room?.peers ?? {})
-			.map((p) => p.name)
-			.join(', ')
+	const peerNames = $derived(people.map((p) => p.name).join(', '));
+	const micByName = $derived(
+		// Not my own other tab: "You" is this one.
+		new Map(voiceList.filter((v) => v.name !== data.me.name).map((v) => [v.name, v.muted]))
 	);
+	let peopleList: PeopleList | undefined = $state();
 
 	// Two halves read like a phone number: JJQKX DP79T
 	const prettyCode = $derived(
@@ -430,9 +477,24 @@
 
 	const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-	/** The small buttons beside a message: shown on hover or focus, always (quietly) on touch. */
+	/** The small buttons beside a message: shown on hover or focus. On touch they're only for
+	keyboards and screen readers (press and hold opens the menu instead). */
 	const action =
-		'flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:opacity-50';
+		'flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:[&:not(:focus-visible)]:sr-only';
+
+	let menu: MessageMenu | undefined = $state();
+	/** Takes a getter: reading the message here would re-attach, and cancel a press, on every change. */
+	function openMenu(get: () => ChatMessage) {
+		return longpress((node) => {
+			const m = get();
+			if (m.pending) return;
+			menu?.open(node, {
+				react: (emoji) => room?.react(m.key, emoji),
+				items: [{ label: 'Reply', icon: Reply, run: () => reply(m) }],
+				copy: m.image ? undefined : m.text
+			});
+		});
+	}
 
 	const enter = $derived({
 		y: 6,
@@ -570,13 +632,21 @@ names (hearsay, that person may never have been here). -->
 							<span class="sr-only">{copied ? 'Copied' : 'Copy room code'}</span>
 						</button>
 					{/if}
-					<p
-						class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
-						title={peerNames}
-						role="status"
-					>
+					<p class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground" role="status">
 						{@render statusDot()}
-						<span class="truncate">{status.label}</span>
+						{#if status.tone === 'live' && !roomGone}
+							<button
+								type="button"
+								class="truncate rounded-sm underline decoration-dotted underline-offset-4 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+								aria-haspopup="dialog"
+								title="See who's here"
+								onclick={(e) => peopleList?.open(e.currentTarget)}
+							>
+								{status.label}
+							</button>
+						{:else}
+							<span class="truncate">{status.label}</span>
+						{/if}
 					</p>
 				</div>
 				<div class="flex shrink-0 items-center gap-1">
@@ -615,6 +685,18 @@ names (hearsay, that person may never have been here). -->
 						>
 							<Mic />
 							<span class="max-sm:sr-only">Join voice</span>
+						</Button>
+					{/if}
+					{#if !roomGone}
+						<Button
+							variant="ghost"
+							size="sm"
+							class="text-muted-foreground max-sm:size-8 max-sm:p-0"
+							onclick={invite}
+							title="Invite with a link"
+						>
+							<Share2 />
+							<span class="max-sm:sr-only">Invite</span>
 						</Button>
 					{/if}
 					{#if (canPopOut || canBubble) && !roomGone}
@@ -741,16 +823,17 @@ names (hearsay, that person may never have been here). -->
 												{#if marked}<span class="sr-only">For you:</span>{/if}
 												<div
 													class={[
-														'group/msg flex items-center gap-1',
+														'group/msg relative flex items-center gap-1',
 														m.mine && 'flex-row-reverse'
 													]}
 												>
 													{#if m.image}
 														<button
 															type="button"
+															{@attach openMenu(() => m)}
 															onclick={() => (viewer = m.image?.url ?? null)}
 															class={[
-																'relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none',
+																'relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]',
 																marked && 'border-2 border-emerald-500'
 															]}
 															style:width="{fit(m.image.w, m.image.h)}px"
@@ -772,7 +855,11 @@ names (hearsay, that person may never have been here). -->
 															{/if}
 														</button>
 													{:else}
-														<Bubble.Root variant={m.mine ? 'default' : 'muted'}>
+														<Bubble.Root
+															variant={m.mine ? 'default' : 'muted'}
+															class="[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]"
+															{@attach openMenu(() => m)}
+														>
 															<Bubble.Content
 																class={[
 																	'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
@@ -780,8 +867,7 @@ names (hearsay, that person may never have been here). -->
 																	marked && 'border-emerald-500'
 																]}
 															>
-																<!-- prettier-ignore -->
-																{#each splitMentions(m.text) as s, j (j)}{#if s.mention}<span class="font-medium" data-mention>{s.text}</span>{:else}{s.text}{/if}{/each}
+																<MessageText text={m.text} mentions />
 															</Bubble.Content>
 														</Bubble.Root>
 													{/if}
@@ -867,10 +953,16 @@ names (hearsay, that person may never have been here). -->
 										{/if}
 									</div>
 									{#if !overlay && !roomGone}
-										<Button variant="outline" size="sm" onclick={copyCode}>
-											{#if copied}<Check />{:else}<Copy />{/if}
-											{copied ? 'Copied' : 'Copy code'}
-										</Button>
+										<div class="flex flex-wrap justify-center gap-2">
+											<Button size="sm" onclick={invite}>
+												<Share2 />
+												Invite
+											</Button>
+											<Button variant="outline" size="sm" onclick={copyCode}>
+												{#if copied}<Check />{:else}<Copy />{/if}
+												{copied ? 'Copied' : 'Copy code'}
+											</Button>
+										</div>
 									{/if}
 								</div>
 							{/each}
@@ -896,7 +988,7 @@ names (hearsay, that person may never have been here). -->
 			{/if}
 		</p>
 
-		<div class="relative" data-composer>
+		<div class="relative" data-composer {@attach composerHeight}>
 			<!-- Floats over the messages, so opening it moves nothing. -->
 			<div
 				id="mention-list"
@@ -961,7 +1053,7 @@ names (hearsay, that person may never have been here). -->
 			<form
 				onsubmit={send}
 				class={[
-					'flex items-center gap-2',
+					'flex items-end gap-2',
 					overlay ? 'p-2' : 'px-3 py-3',
 					!overlay && !replyTo && 'border-t'
 				]}
@@ -988,7 +1080,7 @@ names (hearsay, that person may never have been here). -->
 				>
 					<ImagePlus />
 				</Button>
-				<Input
+				<ComposerInput
 					bind:ref={composer}
 					bind:value={text}
 					oninput={(e) => {
@@ -996,7 +1088,7 @@ names (hearsay, that person may never have been here). -->
 						trackMention();
 					}}
 					onkeydown={onComposerKey}
-					onkeyup={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && trackMention()}
+					onkeyup={(e) => /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key) && trackMention()}
 					onclick={trackMention}
 					onblur={() => (mention = null)}
 					role="combobox"
@@ -1010,12 +1102,12 @@ names (hearsay, that person may never have been here). -->
 					maxlength={MAX_TEXT}
 					disabled={!room}
 					onpaste={onPaste}
-					class="h-10"
 				/>
 				<Button
 					type="submit"
 					size="icon"
 					class="size-10 rounded-full"
+					onmousedown={(e) => e.preventDefault()}
 					disabled={!room || !text.trim()}
 					aria-label="Send"
 					title="Send"
@@ -1037,7 +1129,9 @@ names (hearsay, that person may never have been here). -->
 </div>
 
 <ReactionPicker bind:this={picker} />
+<MessageMenu bind:this={menu} />
 <PersonMenu bind:this={personMenu} />
+<PeopleList bind:this={peopleList} {people} voices={micByName} />
 
 {#if viewer}
 	<!-- Full-size image viewer: click anywhere or press Escape to close. -->

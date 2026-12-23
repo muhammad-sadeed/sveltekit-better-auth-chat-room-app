@@ -5,6 +5,7 @@ import { roomInUse, rooms, ticketSigner, touchRoom } from '#lib/server/rooms.ts'
 
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import { ROOM_CODE } from '#lib/server/rooms.ts';
+import { parseRoomCode } from '#lib/room-code.ts';
 import { handleOf } from '#lib/server/social.ts';
 import { mintHandoff as mint } from '#lib/server/handoffs.ts';
 
@@ -45,12 +46,13 @@ export const createRoom = form('unchecked', async () => {
 });
 
 export const joinRoom = form(
-	// Rooms show their code with a space in the middle, so people type it that way.
+	// A code (rooms show it with a space in the middle) or a pasted invite link.
 	z.object({
 		code: z
 			.string()
-			.transform((s) => s.replace(/\s/g, '').toUpperCase())
-			.pipe(z.string().regex(ROOM_CODE))
+			.max(300, "That's not a room code")
+			.transform((s) => parseRoomCode(s) ?? '')
+			.pipe(z.string().min(1, "That's not a room code"))
 	}),
 	async ({ code }) => {
 		const user = requireUser();

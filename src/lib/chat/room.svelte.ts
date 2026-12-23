@@ -30,6 +30,7 @@ import {
 import { prepareImage } from './image.ts';
 import { RELAYS } from './inbox-pure.ts';
 import { startSpeakingMeter } from './speaking.ts';
+import { PENDING } from './people.ts';
 
 export { MAX_TEXT } from './protocol.ts';
 export type { ChatMessage } from './protocol.ts';
@@ -44,7 +45,6 @@ const TYPING_EXPIRE_MS = 4000;
 const toBytes = (v: unknown) =>
 	v instanceof Uint8Array ? v : v instanceof ArrayBuffer ? new Uint8Array(v) : null;
 
-const PENDING = '…';
 const UNVERIFIED = 'Unverified peer';
 /** What a room name looks like. */
 const HANDLE = /^@[a-z0-9_]{3,20}$/;
@@ -157,6 +157,11 @@ export class Room {
 
 		this.#room.onPeerJoin = (peerId) => {
 			this.peers[peerId] ??= { name: PENDING, verified: false };
+			// One that never says hello still counts as someone here.
+			const joined = this.peers[peerId];
+			setTimeout(() => {
+				if (this.peers[peerId] === joined && joined.name === PENDING) joined.name = UNVERIFIED;
+			}, 5000);
 			// fun: "I know typing/react". Old tabs would queue unknown actions and then drop our images.
 			hello.send({ ticket: this.#ticket, fun: true }, { target: peerId }).catch(() => {});
 			// Late joiners get what we've seen so far (theirs and others' messages, deduped by id).
@@ -255,7 +260,8 @@ export class Room {
 			this.#feed(peerId);
 			// Fill in names on messages that arrived before the hello.
 			for (const m of this.messages)
-				if (m.from === peerId && m.name === PENDING) m.name = peer.name;
+				if (m.from === peerId && !m.relayed && (m.name === PENDING || m.name === UNVERIFIED))
+					m.name = peer.name;
 		};
 
 		chat.onMessage = (msg, { peerId }) => {

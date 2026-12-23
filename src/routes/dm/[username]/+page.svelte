@@ -20,7 +20,11 @@
 	} from '@lucide/svelte';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import ComposerInput from '#lib/components/composer-input.svelte';
+	import MessageText from '#lib/components/message-text.svelte';
+	import MessageMenu from '#lib/components/message-menu.svelte';
+	import { longpress } from '#lib/longpress.ts';
+	import { composerHeight } from '#lib/composer-height.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
@@ -130,6 +134,21 @@
 		} finally {
 			sending--;
 		}
+	}
+
+	let menu: MessageMenu | undefined = $state();
+	/** Takes a getter: reading the message here would re-attach, and cancel a press, on every poll. */
+	function openMenu(get: () => { id: string; mine: boolean; text: string }) {
+		return longpress((node) => {
+			const m = get();
+			const username = data.username;
+			if (m.id.startsWith('pending-')) return;
+			const flag = () => report?.show({ kind: 'message', messageId: m.id, username });
+			menu?.open(node, {
+				copy: m.text,
+				items: m.mine ? [] : [{ label: 'Report', icon: Flag, run: flag }]
+			});
+		});
 	}
 
 	type Msg = { mine: boolean; ts: number };
@@ -387,13 +406,14 @@
 												{/if}
 												<div
 													class={[
-														'group/msg flex max-w-[80%] items-center gap-1',
+														'group/msg relative flex max-w-[80%] items-center gap-1',
 														m.mine && 'self-end'
 													]}
 												>
 													<Bubble.Root
 														variant={m.mine ? 'default' : 'muted'}
-														class="max-w-full min-w-0"
+														class="max-w-full min-w-0 [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]"
+														{@attach openMenu(() => m)}
 													>
 														<Bubble.Content
 															class={[
@@ -401,7 +421,7 @@
 																m.mine ? 'rounded-br-md' : 'rounded-bl-md'
 															]}
 														>
-															{m.text}
+															<MessageText text={m.text} />
 														</Bubble.Content>
 													</Bubble.Root>
 													{#if !m.mine && !m.id.startsWith('pending-')}
@@ -409,7 +429,7 @@
 															type="button"
 															aria-label="Report message"
 															title="Report message"
-															class="rounded p-1 text-muted-foreground/60 transition-opacity outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 sm:opacity-0 sm:group-hover/msg:opacity-100"
+															class="rounded p-1 text-muted-foreground/60 transition-opacity outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 sm:opacity-0 sm:group-hover/msg:opacity-100 [@media(hover:none)]:[&:not(:focus-visible)]:sr-only"
 															onclick={() =>
 																report?.show({
 																	kind: 'message',
@@ -455,20 +475,21 @@
 			<form
 				onsubmit={send}
 				data-composer
-				class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
+				{@attach composerHeight}
+				class={['flex items-end gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
 			>
-				<Input
+				<ComposerInput
 					bind:value={() => text, (v) => drafts.set(data.username, v)}
 					placeholder="Message @{thread.friend.username}"
 					aria-label="Message"
 					autocomplete="off"
 					maxlength={MAX_TEXT}
-					class="h-10"
 				/>
 				<Button
 					type="submit"
 					size="icon"
 					class="size-10 rounded-full"
+					onmousedown={(e) => e.preventDefault()}
 					disabled={!text.trim()}
 					aria-label="Send"
 					title="Send"
@@ -487,3 +508,4 @@
 </div>
 
 <ReportDialog bind:this={report} />
+<MessageMenu bind:this={menu} />

@@ -14,6 +14,7 @@
 	import SignOut from '#lib/components/sign-out.svelte';
 	import { friends } from '#lib/social.remote.ts';
 	import RecentChats from '#lib/components/recent-chats.svelte';
+	import RejoinRoom from '#lib/components/rejoin-room.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { page } from '$app/state';
@@ -204,7 +205,8 @@
 				</p>
 			</div>
 
-			<div class="grid gap-4 md:grid-cols-2">
+			<div class="relative grid gap-4 md:grid-cols-2">
+				<RejoinRoom userId={data.userId} />
 				<Card.Root>
 					<Card.Header>
 						<Card.Title>Create a room</Card.Title>
@@ -236,7 +238,7 @@
 					<form {...joinRoom} class="flex h-full flex-col gap-6">
 						<Card.Header>
 							<Card.Title>Join a room</Card.Title>
-							<Card.Description>Enter the code you were given</Card.Description>
+							<Card.Description>Enter the code or paste the invite link</Card.Description>
 						</Card.Header>
 
 						<Card.Content class="grid gap-2">
@@ -246,11 +248,20 @@
 								id="code"
 								bind:ref={codeInput}
 								placeholder="PFA94 79MJ6"
-								maxlength={20}
+								maxlength={300}
+								aria-describedby="code-error"
 								autocomplete="off"
 								required
-								class="h-11 text-center font-mono text-lg tracking-wider uppercase md:text-lg"
+								class={[
+									'h-11 text-center font-mono text-lg tracking-wider md:text-lg',
+									!joinRoom.fields.code.value()?.includes('/') && 'uppercase'
+								]}
 							/>
+							<div id="code-error" role="alert" class="empty:hidden">
+								{#each joinRoom.fields.code.issues() ?? [] as issue (issue.message)}
+									<p class="text-sm text-destructive">{issue.message}</p>
+								{/each}
+							</div>
 							{#if joinRoom.result?.error}
 								<p class="text-sm text-destructive">{joinRoom.result.error}</p>
 							{/if}
