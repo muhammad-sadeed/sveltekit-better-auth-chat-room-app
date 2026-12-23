@@ -146,18 +146,60 @@
 ::view-transition-new(root) {
 	animation: 220ms cubic-bezier(0.2, 0, 0, 1) 60ms both page-in;
 }
-/* The phone tab bar stays put while the page crossfades. */
+/* On phones the tab bar, call bar, site banner and toasts stay put while the page moves. */
 ::view-transition-group(bottom-nav),
-::view-transition-new(bottom-nav) {
+::view-transition-new(bottom-nav),
+::view-transition-group(call-bar),
+::view-transition-new(call-bar),
+::view-transition-group(site-banner),
+::view-transition-new(site-banner),
+::view-transition-group(toasts),
+::view-transition-new(toasts) {
 	animation: none;
 }
-::view-transition-old(bottom-nav) {
+::view-transition-old(bottom-nav),
+::view-transition-old(call-bar),
+::view-transition-old(site-banner),
+::view-transition-old(toasts) {
 	display: none;
 }
 @media (prefers-reduced-motion: reduce) {
 	::view-transition-old(root),
 	::view-transition-new(root) {
 		animation: none;
+	}
+}
+
+/* Switching phone tabs: both pages slide sideways, towards the tab tapped (data-slide, +layout.svelte). */
+:root {
+	--nav-h: 4rem; /* phone tab bar */
+}
+@keyframes slide-out {
+	to {
+		transform: translateX(calc(var(--slide) * -100%));
+	}
+}
+@keyframes slide-in {
+	from {
+		transform: translateX(calc(var(--slide) * 100%));
+	}
+}
+html[data-slide='right'] {
+	--slide: 1;
+}
+html[data-slide='left'] {
+	--slide: -1;
+}
+/* The page's own fade-in would play inside the slide. */
+html[data-slide] main {
+	animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+	html[data-slide]::view-transition-old(root) {
+		animation: 280ms cubic-bezier(0.2, 0, 0, 1) both slide-out;
+	}
+	html[data-slide]::view-transition-new(root) {
+		animation: 280ms cubic-bezier(0.2, 0, 0, 1) both slide-in;
 	}
 }
 
@@ -170,10 +212,13 @@ html.overlay body {
 /* Phones (below Tailwind's md): keyboard focus and toasts stay above the tab bar. */
 @media (width < 48rem) {
 	html:has([data-bottom-nav]) {
-		scroll-padding-bottom: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px));
+		scroll-padding-bottom: calc(var(--nav-h) + 1px + env(safe-area-inset-bottom, 0px));
+	}
+	.tst-viewport {
+		view-transition-name: toasts;
 	}
 	/* Ding has no offset option. */
 	body:has([data-bottom-nav]) .tst-viewport[data-position^='bottom'] .tst-slot {
-		bottom: calc(var(--tst-pad) + 3.5rem + 1px + env(safe-area-inset-bottom, 0px));
+		bottom: calc(var(--tst-pad) + var(--nav-h) + 1px + env(safe-area-inset-bottom, 0px));
 	}
 }

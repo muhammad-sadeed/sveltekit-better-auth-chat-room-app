@@ -119,12 +119,20 @@
 	});
 
 	// Crossfade between pages with the native View Transitions API (no-op where unsupported).
+	// Between phone tabs the pages slide instead, in the direction of the tab.
 	onNavigate((navigation) => {
 		if (!document.startViewTransition) return;
+		const from = TABS.indexOf(navigation.from?.route.id ?? '');
+		const to = TABS.indexOf(navigation.to?.route.id ?? '');
+		if (from >= 0 && from === to) return; // the current tab again: nothing to animate
+		const slides = !desktop.current && from >= 0 && to >= 0;
 		return new Promise((resolve) => {
 			document.startViewTransition(async () => {
 				resolve();
 				await navigation.complete;
+				// Kept until the next navigation: removing it earlier would replay the page's own fade-in.
+				if (slides) document.documentElement.dataset.slide = to > from ? 'right' : 'left';
+				else delete document.documentElement.dataset.slide;
 			});
 		});
 	});
@@ -165,7 +173,7 @@
 		<div
 			role="status"
 			class={[
-				'flex items-center gap-2 px-4 py-1.5 text-sm',
+				'flex items-center gap-2 px-4 py-1.5 text-sm max-md:[view-transition-name:site-banner]',
 				banner.tone === 'warning'
 					? 'bg-amber-500/15 text-amber-900 dark:text-amber-200'
 					: 'bg-primary/10 text-foreground'

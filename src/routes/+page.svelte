@@ -62,7 +62,7 @@
 <SsrBoundary>
 	{#snippet pending()}
 		<div
-			class="flex min-h-screen flex-col max-md:pb-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"
+			class="flex min-h-screen flex-col max-md:pb-[calc(var(--nav-h)+1px+env(safe-area-inset-bottom))]"
 		>
 			<header class="flex items-center justify-between border-b px-6 py-3 max-md:border-b-0">
 				<div class="flex items-center gap-2 max-md:h-10">
@@ -111,7 +111,9 @@
 		</div>
 	{/snippet}
 
-	<div class="flex min-h-screen flex-col max-md:pb-[calc(3.5rem+1px+env(safe-area-inset-bottom))]">
+	<div
+		class="flex min-h-screen flex-col max-md:pb-[calc(var(--nav-h)+1px+env(safe-area-inset-bottom))]"
+	>
 		<header class="flex items-center justify-center gap-2 px-6 py-3">
 			<!-- Phones navigate with the bottom bar, so just the brand (and Admin) up here. -->
 			<a
