@@ -212,15 +212,16 @@
 
 			<div class="relative grid gap-4 md:grid-cols-2">
 				<RejoinRoom userId={data.userId} />
-				<Card.Root>
-					<Card.Header>
+				<!-- Side by side, both cards share their rows, so the code boxes line up however the text wraps. -->
+				<Card.Root class="md:row-span-3 md:grid md:grid-rows-subgrid">
+					<Card.Header class="content-start">
 						<Card.Title>Create a room</Card.Title>
 						<Card.Description
 							>Get a code to share. Rooms delete themselves after 30 minutes empty</Card.Description
 						>
 					</Card.Header>
-					<Card.Content class="grid gap-2">
-						<span class="text-sm text-muted-foreground">Your code will look like</span>
+					<Card.Content class="grid content-start gap-2">
+						<span class="text-sm leading-none text-muted-foreground">Your code will look like</span>
 						<span
 							class="rounded-full bg-muted py-2 text-center font-mono text-lg tracking-wider text-muted-foreground tabular-nums select-none"
 							aria-hidden="true">PFA94 79MJ6</span
@@ -239,9 +240,12 @@
 					</Card.Footer>
 				</Card.Root>
 
-				<Card.Root>
-					<form {...joinRoom} class="flex h-full flex-col gap-6">
-						<Card.Header>
+				<Card.Root class="md:row-span-3 md:grid md:grid-rows-subgrid">
+					<form
+						{...joinRoom}
+						class="flex h-full flex-col gap-6 md:row-span-3 md:grid md:grid-rows-subgrid"
+					>
+						<Card.Header class="content-start">
 							<Card.Title>Join a room</Card.Title>
 							<Card.Description>Enter the code or paste the invite link</Card.Description>
 						</Card.Header>
