@@ -70,6 +70,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — home: room cards line up on desktop (Claude)
+
+- On md+ the "Create a room" and "Join a room" cards share their rows (`grid-rows-subgrid`), so the code boxes stay level however the descriptions wrap or when an error shows.
+
 ### 2026-12-23 — account settings, account deletion, Privacy and Terms (Claude, via 1 agent)
 
 - Settings: change password (signs out other devices), signed-in devices (no IPs or tokens sent), delete account. `/privacy` and `/terms` are written from the code: change what's stored or for how long, change them too (and `LEGAL_UPDATED`). `LEGAL_PAGES` are public, edge-cached and up in maintenance: no user data there. `CONTACT_EMAIL` is forwarded by ImprovMX (MX on `mail.burble`).
