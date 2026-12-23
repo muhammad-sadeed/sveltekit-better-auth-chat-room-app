@@ -8,6 +8,7 @@ import { rooms } from '#lib/server/rooms.ts';
 import { deleteSocial } from '#lib/server/social.ts';
 import { safeImage } from '#lib/server/social-pure.ts';
 import { TOO_MANY, cooldown, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
+import { AFTER_LOGIN } from '#lib/server/after-login.ts';
 import { endVerification, mayVerify, startVerification } from '#lib/server/pending-verify.ts';
 
 /** User-safe message: better-auth's own errors pass through, anything else is logged and hidden. */
@@ -28,11 +29,14 @@ const errCode = (e: unknown) =>
 const isNotVerified = (e: unknown) => errCode(e) === 'EMAIL_NOT_VERIFIED';
 
 const creds = z.object({
-	email: z.email(),
-	password: z.string().min(8).max(128)
+	email: z.email('Enter a valid email'),
+	password: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer')
 });
 
-export const signIn = form(creds, async ({ email, password }) => {
+// Sign-in doesn't state password rules: a wrong length is just a wrong password.
+const signInCreds = creds.extend({ password: z.string() });
+
+export const signIn = form(signInCreds, async ({ email, password }) => {
 	// auth.api.* skips better-auth's HTTP rate limiter, so limit here.
 	const ip = getRequestEvent().getClientAddress();
 	if (
@@ -41,6 +45,7 @@ export const signIn = form(creds, async ({ email, password }) => {
 		(await overLimit(`signin:email:${ip}:${email.toLowerCase()}`, 10, 600))
 	)
 		return { error: TOO_MANY };
+	if (password.length < 8 || password.length > 128) return { error: 'Invalid email or password' };
 	try {
 		await auth.api.signInEmail({ body: { email, password } });
 	} catch (caughtError) {
@@ -57,7 +62,10 @@ export const signIn = form(creds, async ({ email, password }) => {
 });
 
 export const signUp = form(
-	creds.extend({ name: z.string().trim().min(1).max(40), confirm: z.string().max(128) }),
+	creds.extend({
+		name: z.string().trim().min(1, 'Enter your name').max(40, 'Use 40 characters or fewer'),
+		confirm: z.string().max(128, 'Use 128 characters or fewer')
+	}),
 	async ({ confirm, ...data }, issue) => {
 		if (data.password !== confirm) invalid(issue.confirm("Passwords don't match"));
 		if (await overLimit(`signup:ip:${getRequestEvent().getClientAddress()}`, 20, 3600))
@@ -91,8 +99,9 @@ export const signUp = form(
 );
 
 export const signOut = form('unchecked', async () => {
-	const { request } = getRequestEvent();
+	const { request, cookies } = getRequestEvent();
 	await auth.api.signOut({ headers: request.headers });
+	cookies.delete(AFTER_LOGIN, { path: '/' }); // the next account must not land on this one's page
 	redirect(303, '/login');
 });
 

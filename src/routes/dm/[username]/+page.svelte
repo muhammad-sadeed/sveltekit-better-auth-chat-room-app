@@ -2,6 +2,7 @@
 	import { errorMessage } from '#lib/errors.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -19,7 +20,11 @@
 	} from '@lucide/svelte';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import ComposerInput from '#lib/components/composer-input.svelte';
+	import MessageText from '#lib/components/message-text.svelte';
+	import MessageMenu from '#lib/components/message-menu.svelte';
+	import { longpress } from '#lib/longpress.ts';
+	import { composerHeight } from '#lib/composer-height.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
@@ -34,13 +39,19 @@
 	import { reloadOn503 } from '#lib/reload503.ts';
 	import { play } from '#lib/sounds.ts';
 	import { friendArrival } from '#lib/notify-pure.ts';
+	import { dayLabel } from '#lib/chat/day.ts';
+	import { today } from '#lib/chat/today.svelte.ts';
+	import ScrollOnSend from '#lib/components/scroll-on-send.svelte';
 
 	let { data } = $props();
 
 	const MAX_TEXT = 4000;
-	let text = $state('');
-	let pendingSeq = 0;
-	let sending = $state(0); // a failed send restores `text`: don't reload before it does
+	/** Unsent text per friend: this page is reused when switching between DMs. (Not an object: @constructor is a valid username.) */
+	const drafts = new SvelteMap<string, string>();
+	const text = $derived(drafts.get(data.username) ?? '');
+	const unsent = $derived([...drafts].filter(([, t]) => t.trim()));
+	let pendingSeq = $state(0);
+	let sending = $state(0); // a failed send restores its draft: don't reload before it does
 	let report: ReportDialog | undefined = $state();
 	let canPopOut = $state(false);
 	let canExpand = $state(false);
@@ -80,11 +91,12 @@
 
 	// This tab just marked the friend's messages read: poke them so their "Seen" shows now. Once per
 	// marker (an optimistic send copies the field into a new value).
-	const readPoked: Record<string, number> = {}; // per username: the page is reused across DMs
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- reading it must not re-run the effect
+	const readPoked = new Map<string, number>(); // per username: the page is reused across DMs
 	$effect(() => {
 		const r = dmThread(data.username).current?.readPoke;
-		if (r && r.at > (readPoked[data.username] ?? 0)) {
-			readPoked[data.username] = r.at;
+		if (r && r.at > (readPoked.get(data.username) ?? 0)) {
+			readPoked.set(data.username, r.at);
 			void inbox.poke(r.inbox, 'dm');
 		}
 	});
@@ -101,26 +113,42 @@
 
 	async function send(e: SubmitEvent) {
 		e.preventDefault();
+		const to = data.username;
 		const t = text.trim();
 		if (!t) return;
 		// Show it right away; the server's refreshed thread replaces the placeholder when it lands.
-		text = '';
+		drafts.set(to, '');
 		sending++;
 		const optimistic = { id: `pending-${++pendingSeq}`, mine: true, text: t, ts: Date.now() };
 		try {
-			const sent = await sendDm({ username: data.username, text: t }).updates(
-				dmThread(data.username).withOverride((cur) => ({
+			const sent = await sendDm({ username: to, text: t }).updates(
+				dmThread(to).withOverride((cur) => ({
 					...cur,
 					messages: [...cur.messages, optimistic]
 				}))
 			);
 			void inbox.poke(sent.inbox, 'dm');
 		} catch (err) {
-			if (!text) text = t; // give the text back so it isn't lost
+			if (!drafts.get(to)) drafts.set(to, t); // give the text back so it isn't lost
 			toast.error(errorMessage(err, "Couldn't send that message"));
 		} finally {
 			sending--;
 		}
+	}
+
+	let menu: MessageMenu | undefined = $state();
+	/** Takes a getter: reading the message here would re-attach, and cancel a press, on every poll. */
+	function openMenu(get: () => { id: string; mine: boolean; text: string }) {
+		return longpress((node) => {
+			const m = get();
+			const username = data.username;
+			if (m.id.startsWith('pending-')) return;
+			const flag = () => report?.show({ kind: 'message', messageId: m.id, username });
+			menu?.open(node, {
+				copy: m.text,
+				items: m.mine ? [] : [{ label: 'Report', icon: Flag, run: flag }]
+			});
+		});
 	}
 
 	type Msg = { mine: boolean; ts: number };
@@ -160,7 +188,7 @@
 
 <div
 	class={[
-		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px))] flex-col',
+		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px)-var(--banner-h,0px))] flex-col',
 		overlay ? 'p-1 md:h-dvh' : 'max-w-3xl sm:p-4 md:h-full md:max-w-none md:p-0'
 	]}
 >
@@ -190,7 +218,7 @@
 				{@const notFriends = status === 404}
 				<div
 					class="m-auto flex max-w-xs flex-col items-center gap-3 px-6 text-center"
-					{@attach () => reloadOn503(status, sending > 0 || !!text.trim())}
+					{@attach () => reloadOn503(status, sending > 0 || unsent.length > 0)}
 				>
 					<span
 						class="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
@@ -206,10 +234,10 @@
 								? 'Add them from your friends list to send messages.'
 								: 'Check your connection and try again.'}
 						</p>
-						<!-- The composer is gone with the thread: keep a half-typed message copyable. -->
-						{#if text.trim()}
-							<p class="text-sm break-words whitespace-pre-wrap">Not sent: {text}</p>
-						{/if}
+						<!-- The composer is gone with the thread: keep half-typed messages copyable. -->
+						{#each unsent as [to, t] (to)}
+							<p class="text-sm break-words whitespace-pre-wrap">Not sent to @{to}: {t}</p>
+						{/each}
 					</div>
 					<Button variant="outline" size="sm" href="/friends">
 						<ArrowLeft />
@@ -339,6 +367,7 @@
 			{/if}
 
 			<MessageScroller.Provider autoScroll>
+				<ScrollOnSend sends={pendingSeq} />
 				<MessageScroller.Root class="min-h-0 flex-1">
 					<MessageScroller.Viewport>
 						<MessageScroller.Content
@@ -348,8 +377,17 @@
 						>
 							{@const list = thread.messages}
 							{#each list as m, i (m.id)}
-								{@const first = startsGroup(list, i)}
-								<div in:fly={enter} class={first && i > 0 ? 'pt-4' : ''}>
+								{@const day = dayLabel(m.ts, list[i - 1]?.ts, today())}
+								{@const first = !!day || startsGroup(list, i)}
+								<div in:fly={enter} class={['flex flex-col', first && i > 0 && 'pt-4']}>
+									{#if day}
+										<p
+											aria-live="off"
+											class="self-center pb-3 text-xs font-medium text-muted-foreground"
+										>
+											{day}
+										</p>
+									{/if}
 									<MessageScroller.Item messageId={m.id}>
 										<Message.Root align={m.mine ? 'end' : 'start'}>
 											<Message.Content class="gap-1">
@@ -368,13 +406,14 @@
 												{/if}
 												<div
 													class={[
-														'group/msg flex max-w-[80%] items-center gap-1',
+														'group/msg relative flex max-w-[80%] items-center gap-1',
 														m.mine && 'self-end'
 													]}
 												>
 													<Bubble.Root
 														variant={m.mine ? 'default' : 'muted'}
-														class="max-w-full min-w-0"
+														class="max-w-full min-w-0 [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]"
+														{@attach openMenu(() => m)}
 													>
 														<Bubble.Content
 															class={[
@@ -382,7 +421,7 @@
 																m.mine ? 'rounded-br-md' : 'rounded-bl-md'
 															]}
 														>
-															{m.text}
+															<MessageText text={m.text} />
 														</Bubble.Content>
 													</Bubble.Root>
 													{#if !m.mine && !m.id.startsWith('pending-')}
@@ -390,7 +429,7 @@
 															type="button"
 															aria-label="Report message"
 															title="Report message"
-															class="rounded p-1 text-muted-foreground/60 transition-opacity outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 sm:opacity-0 sm:group-hover/msg:opacity-100"
+															class="rounded p-1 text-muted-foreground/60 transition-opacity outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 sm:opacity-0 sm:group-hover/msg:opacity-100 [@media(hover:none)]:[&:not(:focus-visible)]:sr-only"
 															onclick={() =>
 																report?.show({
 																	kind: 'message',
@@ -435,20 +474,22 @@
 
 			<form
 				onsubmit={send}
-				class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
+				data-composer
+				{@attach composerHeight}
+				class={['flex items-end gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
 			>
-				<Input
-					bind:value={text}
+				<ComposerInput
+					bind:value={() => text, (v) => drafts.set(data.username, v)}
 					placeholder="Message @{thread.friend.username}"
 					aria-label="Message"
 					autocomplete="off"
 					maxlength={MAX_TEXT}
-					class="h-10"
 				/>
 				<Button
 					type="submit"
 					size="icon"
 					class="size-10 rounded-full"
+					onmousedown={(e) => e.preventDefault()}
 					disabled={!text.trim()}
 					aria-label="Send"
 					title="Send"
@@ -467,3 +508,4 @@
 </div>
 
 <ReportDialog bind:this={report} />
+<MessageMenu bind:this={menu} />

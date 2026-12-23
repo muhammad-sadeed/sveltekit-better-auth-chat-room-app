@@ -6,6 +6,7 @@ import { isAdmin } from '#lib/server/admin.ts';
 import { getSiteConfig } from '#lib/server/site.ts';
 import { DB_DOWN, isDbDown } from '#lib/server/mongo.ts';
 import { startAscii } from '#lib/ascii.ts';
+import { AFTER_LOGIN, returnPath } from '#lib/server/after-login.ts';
 
 export async function handle({ event, resolve }) {
 	let session;
@@ -20,7 +21,7 @@ export async function handle({ event, resolve }) {
 	event.locals.session = session?.session ?? null;
 	// Android TWA launches at /?source=twa; remember it across the /login redirect (see #lib/android.ts).
 	if (event.url.searchParams.get('source') === 'twa')
-		event.cookies.set('p2p_android', '1', {
+		event.cookies.set('p2p_twa', '1', {
 			path: '/',
 			httpOnly: false,
 			sameSite: 'lax',
@@ -77,8 +78,19 @@ async function gate(event: RequestEvent) {
 		!pathname.startsWith('/.well-known/');
 	if (!page) return;
 	const on = (p: string) => pathname === p || pathname === p + '/';
+	const get = event.request.method === 'GET';
 	if (!user) {
 		if (on('/welcome')) redirect(303, '/login');
+		// Full page loads only (an opened link): an in-app navigation that finds no session is a tab or
+		// Back button left over from a sign-out, and must not steer the next account to that page.
+		const back = get && !event.isDataRequest && returnPath(pathname);
+		if (back)
+			event.cookies.set(AFTER_LOGIN, back, {
+				path: '/',
+				httpOnly: true,
+				sameSite: 'lax',
+				maxAge: 3600
+			});
 		return;
 	}
 	if (!user.emailVerified) {
@@ -92,6 +104,14 @@ async function gate(event: RequestEvent) {
 	if (on('/welcome')) {
 		if (hasName) redirect(303, '/');
 	} else if (!hasName) redirect(303, '/welcome');
+	else if (get && on('/')) {
+		const back = event.cookies.get(AFTER_LOGIN);
+		if (back === undefined) return;
+		event.cookies.delete(AFTER_LOGIN, { path: '/' }); // once: a room that's gone 404s only once
+		const to = returnPath(back);
+		// A widget launch (/?action=create|join) asks for something else.
+		if (to && !event.url.searchParams.has('action')) redirect(303, to);
+	}
 }
 
 const esc = (s: string) =>
