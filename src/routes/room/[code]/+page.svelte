@@ -31,6 +31,7 @@
 		typingLabel,
 		type Reaction
 	} from '#lib/chat/protocol.ts';
+	import PersonMenu from '#lib/components/person-menu.svelte';
 	import MessageQuote from '#lib/components/message-quote.svelte';
 	import { play } from '#lib/sounds.ts';
 	import ReactionPicker from '#lib/components/reaction-picker.svelte';
@@ -370,6 +371,7 @@
 	const typing = $derived(typingLabel(room?.typingNames ?? []));
 
 	let picker: ReactionPicker | undefined = $state();
+	let personMenu: PersonMenu | undefined = $state();
 	const addReaction = (m: ChatMessage, button: HTMLElement) =>
 		picker?.open(button, (emoji) => room?.react(m.key, emoji));
 	/** "You, Ali" for a chip's tooltip. */
@@ -435,6 +437,23 @@
 <svelte:head>
 	<title>{titleAlert || `Room ${data.code} · Burble`}</title>
 </svelte:head>
+
+<!-- Someone else's @username opens their menu. Plain text: "You", "Unverified peer", and relayed
+names (hearsay, that person may never have been here). -->
+{#snippet person(name: string, cls = '', relayed = false)}
+	{#if !relayed && name.startsWith('@') && name !== data.me.name}
+		<button
+			type="button"
+			class="rounded-sm hover:underline focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none {cls}"
+			aria-haspopup="dialog"
+			onclick={(e) => personMenu?.open(e.currentTarget, name)}
+		>
+			{name}
+		</button>
+	{:else}
+		<span class={cls}>{name}</span>
+	{/if}
+{/snippet}
 
 {#snippet statusDot()}
 	<span
@@ -624,7 +643,7 @@
 							{#if v.muted}<MicOff class="size-3.5" />{:else}<Mic
 									class="size-3.5 text-emerald-500"
 								/>{/if}
-							{v.name}<span class="sr-only"
+							{@render person(v.name)}<span class="sr-only"
 								>{v.muted ? ' (muted)' : v.speaking ? ' (speaking)' : ' (in voice)'}</span
 							>
 						</span>
@@ -678,7 +697,7 @@
 												{#if first}
 													<Message.Header class="gap-2">
 														{#if !m.mine}
-															<span class="text-foreground/80">{m.name}</span>
+															{@render person(m.name, 'text-foreground/80', m.relayed)}
 														{/if}
 														<time
 															class="font-normal tabular-nums"
@@ -991,6 +1010,7 @@
 </div>
 
 <ReactionPicker bind:this={picker} />
+<PersonMenu bind:this={personMenu} />
 
 {#if viewer}
 	<!-- Full-size image viewer: click anywhere or press Escape to close. -->

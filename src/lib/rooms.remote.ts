@@ -45,7 +45,13 @@ export const createRoom = form('unchecked', async () => {
 });
 
 export const joinRoom = form(
-	z.object({ code: z.string().trim().toUpperCase().regex(ROOM_CODE) }),
+	// Rooms show their code with a space in the middle, so people type it that way.
+	z.object({
+		code: z
+			.string()
+			.transform((s) => s.replace(/\s/g, '').toUpperCase())
+			.pipe(z.string().regex(ROOM_CODE))
+	}),
 	async ({ code }) => {
 		const user = requireUser();
 		if (await overLimit(`join:${user.id}`, 30, 600)) return { error: TOO_MANY };

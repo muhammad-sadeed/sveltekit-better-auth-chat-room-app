@@ -69,6 +69,13 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — add friend from a room, code box takes the code as shown (Claude)
+
+- Clicking someone's `@username` in a room (message header, voice strip) opens `person-menu.svelte`: Add friend / Accept friend request / Request sent / You're friends. It reuses the `addFriend` form through `.for(username)`, so all server rules apply. Relayed ("· earlier") names stay plain text: they're hearsay.
+- In an `enhance` callback of a `.for()` form use the callback's own `form.result`: the `$derived` instance may have moved on to another person.
+- Join box: hint is `PFA94 79MJ6`, and `joinRoom` strips spaces. Typing a code the way rooms show it used to lose its last character.
+- Verified: review + E2E on memory DB (3 users, in-process relay: add, accept, refusal, switch person mid-request, keyboard, voice strip, 375/1280). Not verified: real phones, Electron pop-out.
+
 ### 2026-12-23 — phone polish: friend rows, room code box (Claude)
 
 - Friends page below `md`: the Message button is icon-only (label kept for screen readers), so names have room. md+ unchanged.
