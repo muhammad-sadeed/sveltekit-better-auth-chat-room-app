@@ -124,6 +124,14 @@ export function setReaction(
 	return Object.keys(next).length ? next : undefined;
 }
 
+/** People I blocked, with their usernames as they were then. */
+export type Blocked = { id: string; username: string | null }[];
+
+/** `id` is known once a ticket with that name was verified (it may be an old username); else the name decides. */
+export function hidesName(blocked: Blocked, name: string, id?: string): boolean {
+	return blocked.some((b) => (id ? b.id === id : b.username === name.slice(1)));
+}
+
 export function typingLabel(names: string[]): string {
 	if (!names.length) return '';
 	if (names.length === 1) return `${names[0]} is typing`;

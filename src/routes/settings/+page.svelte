@@ -10,6 +10,10 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Avatar from '#lib/components/avatar.svelte';
+	import BlockedPeople from '#lib/components/blocked-people.svelte';
+	import ChangePassword from '#lib/components/change-password.svelte';
+	import DeleteAccount from '#lib/components/delete-account.svelte';
+	import SignedInDevices from '#lib/components/signed-in-devices.svelte';
 	import SignOut from '#lib/components/sign-out.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { resolve } from '$app/paths';
@@ -314,6 +318,9 @@
 			</Card.Content>
 		</Card.Root>
 
+		<ChangePassword email={me.email} />
+		<SignedInDevices />
+
 		<Card.Root>
 			<Card.Header class="flex items-center justify-between gap-4">
 				<label for="notifications" class="flex flex-1 cursor-pointer flex-col gap-2">
@@ -357,6 +364,8 @@
 				<ToggleTheme />
 			</Card.Header>
 		</Card.Root>
+
+		<BlockedPeople />
 
 		<Card.Root>
 			<form
@@ -403,5 +412,19 @@
 				Sign out
 			</SignOut>
 		</div>
+
+		{#if me.username}<DeleteAccount username={me.username} />{/if}
+
+		<p class="flex justify-center gap-4 text-sm text-muted-foreground">
+			<a
+				href={resolve('/privacy')}
+				class="underline-offset-4 hover:text-foreground hover:underline"
+			>
+				Privacy
+			</a>
+			<a href={resolve('/terms')} class="underline-offset-4 hover:text-foreground hover:underline">
+				Terms
+			</a>
+		</p>
 	</SsrBoundary>
 </main>

@@ -249,6 +249,18 @@
 						Continue with Google
 					</Button>
 				</form>
+
+				<!-- In both modes: Google also creates an account from "Sign in". -->
+				<p class="text-center text-xs text-muted-foreground">
+					By creating an account you agree to the
+					<a href={resolve('/terms')} class="underline underline-offset-4 hover:text-foreground"
+						>Terms</a
+					>
+					and
+					<a href={resolve('/privacy')} class="underline underline-offset-4 hover:text-foreground"
+						>Privacy Policy</a
+					>
+				</p>
 			</Card.Footer>
 		</Card.Root>
 	</div>

@@ -14,10 +14,12 @@ import {
 	parseImageMeta,
 	parseRe,
 	parseReaction,
+	hidesName,
 	parseVoice,
 	setReaction,
 	sniffImage,
 	verifyTicketUser,
+	type Blocked,
 	type ChatMessage,
 	type Reaction,
 	type Ticket,
@@ -66,6 +68,12 @@ export class Room {
 	speaking = $state<Record<string, boolean>>({});
 	/** Called for each new live message or image from a verified peer (not history or handoff). */
 	onMessage: ((m: ChatMessage) => void) | null = null;
+
+	/** People I blocked: hidden here, and never sent my voice. What I write still reaches them. */
+	#blocked = $state.raw<Blocked>([]);
+	/** Verified name → user id. Kept when they leave: their messages stay. Not rendered. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#ids = new Map<string, string>();
 
 	#room;
 	#code: string;
@@ -188,9 +196,7 @@ export class Room {
 			this.#syncAudio(peerId);
 			this.#showTyping(peerId, false);
 			// Their reactions go with them (a rejoin has a new peer id and would count twice).
-			for (const m of this.messages)
-				for (const emoji of Object.keys(m.reactions ?? {}) as Reaction[])
-					m.reactions = setReaction(m.reactions, peerId, emoji, false);
+			this.#dropReactions(peerId);
 		};
 
 		// shortcut: late joiners and the pop-out handoff don't get earlier reactions.
@@ -199,12 +205,13 @@ export class Room {
 			if (!r || !this.#reactGate(peerId)) return;
 			const pending = this.#verifying.get(peerId);
 			if (!(await pending)?.verified || this.#verifying.get(peerId) !== pending) return;
+			if (!this.#welcome(peerId)) return;
 			const m = this.messages.find((x) => x.id === r.id);
 			if (m) m.reactions = setReaction(m.reactions, peerId, r.emoji, r.on);
 		};
 
 		typing.onMessage = (on, { peerId }) => {
-			if (typeof on !== 'boolean' || !this.peers[peerId]?.verified) return;
+			if (typeof on !== 'boolean' || !this.#welcome(peerId)) return;
 			// "Off" always applies; "on" is rate-gated.
 			if (on && !this.#typingGate(peerId)) return;
 			this.#showTyping(peerId, on);
@@ -249,6 +256,7 @@ export class Room {
 			const pending = verifyTicketUser(opts.ticketKey, ticket, { code: this.#code, peerId }).then(
 				(v): Peer => {
 					const ok = !!v && (!opts.onlyUser || v.userId === opts.onlyUser);
+					if (ok) this.#ids.set(v.name, v.userId);
 					return { name: ok ? v.name : UNVERIFIED, verified: ok, fun: fun === true };
 				}
 			);
@@ -256,16 +264,20 @@ export class Room {
 			const peer = await pending;
 			if (this.#verifying.get(peerId) !== pending) return; // left while we were verifying
 			this.peers[peerId] = peer;
-			if (peer.verified && this.#local) this.#sendVoice({ on: true, muted: this.muted }, peerId);
+			if (this.#welcome(peerId) && this.#local)
+				this.#sendVoice({ on: true, muted: this.muted }, peerId);
 			this.#feed(peerId);
 			// Fill in names on messages that arrived before the hello.
 			for (const m of this.messages)
 				if (m.from === peerId && !m.relayed && (m.name === PENDING || m.name === UNVERIFIED))
 					m.name = peer.name;
+			this.#dropHidden();
 		};
 
-		chat.onMessage = (msg, { peerId }) => {
+		chat.onMessage = async (msg, { peerId }) => {
 			if (!this.#chatGate(peerId)) return;
+			// So that someone I blocked never shows, even briefly, or once they've left.
+			const peer = (await this.#verifying.get(peerId)) ?? this.peers[peerId];
 			const id = cleanId(msg?.id);
 			const text = cleanText(msg?.text);
 			if (!id || !text) return;
@@ -275,17 +287,18 @@ export class Room {
 				id,
 				from: peerId,
 				// Name comes only from the verified hello, never from the message itself.
-				name: this.peers[peerId]?.name ?? PENDING,
+				name: peer?.name ?? PENDING,
 				text,
 				ts: cleanTs(msg.ts),
 				mine: false,
 				relayed: false,
 				...parseRe(msg.re)
 			};
-			if (this.#merge([m]) && this.peers[peerId]?.verified) this.onMessage?.(m);
+			if (this.#merge([m]) && peer?.verified) this.onMessage?.(m);
 		};
 
-		image.onMessage = (data, { peerId, metadata }) => {
+		image.onMessage = async (data, { peerId, metadata }) => {
+			const peer = (await this.#verifying.get(peerId)) ?? this.peers[peerId];
 			const meta = parseImageMeta(metadata);
 			const bytes = toBytes(data);
 			if (!meta || !bytes || bytes.byteLength > MAX_IMAGE_BYTES) return;
@@ -296,7 +309,7 @@ export class Room {
 				key: newId(),
 				id: meta.id,
 				from: peerId,
-				name: this.peers[peerId]?.name ?? PENDING,
+				name: peer?.name ?? PENDING,
 				text: '',
 				ts: meta.ts,
 				mine: false,
@@ -304,13 +317,13 @@ export class Room {
 				re: meta.re,
 				image: { url: blobUrl(bytes, type), w: meta.w, h: meta.h }
 			};
-			if (this.#merge([m]) && this.peers[peerId]?.verified) this.onMessage?.(m);
+			if (this.#merge([m]) && peer?.verified) this.onMessage?.(m);
 		};
 
 		history.onMessage = async (items, { peerId }) => {
 			// shortcut: relayed names are as reported by the sender; per-message signatures would fix this.
 			if (!this.#historyGate(peerId) || !Array.isArray(items)) return;
-			if (!(await this.#verifying.get(peerId))?.verified) return;
+			if (!(await this.#verifying.get(peerId))?.verified || !this.#welcome(peerId)) return;
 			const now = Date.now();
 			this.#merge(
 				items
@@ -330,10 +343,61 @@ export class Room {
 		};
 	}
 
+	/** Whether this is someone I blocked. Relayed names are hearsay: matched by @username. */
+	isBlocked(name: string) {
+		return hidesName(this.#blocked, name, this.#ids.get(name));
+	}
+
+	/** The user behind a verified name seen here. */
+	idOf(name: string) {
+		return this.#ids.get(name);
+	}
+
+	/** Verified, and not someone I blocked. */
+	#welcome(peerId: string) {
+		const p = this.peers[peerId];
+		return !!p?.verified && !this.isBlocked(p.name);
+	}
+
+	/** Who I blocked, as of now. What they sent goes for good; unblocked, they're back from here on. */
+	setBlocked(list: Blocked) {
+		const welcome = () => Object.keys(this.peers).filter((id) => this.#welcome(id));
+		const before = welcome();
+		this.#blocked = list;
+		const now = welcome();
+		for (const id of before.filter((id) => !now.includes(id))) {
+			this.#unfeed(id);
+			if (this.#local) this.#sendVoice({ on: false, muted: false }, id); // looks like I left voice
+			this.#syncAudio(id);
+			this.#showTyping(id, false);
+			this.#dropReactions(id);
+		}
+		for (const id of now.filter((id) => !before.includes(id))) {
+			if (this.#local) this.#sendVoice({ on: true, muted: this.muted }, id);
+			this.#feed(id);
+			this.#syncAudio(id);
+		}
+		this.#dropHidden();
+	}
+
+	#dropHidden() {
+		const kept = this.messages.filter((m) => m.mine || !this.isBlocked(m.name));
+		if (kept.length === this.messages.length) return;
+		for (const m of this.messages)
+			if (m.image && !kept.includes(m)) URL.revokeObjectURL(m.image.url);
+		this.messages = kept;
+	}
+
+	#dropReactions(peerId: string) {
+		for (const m of this.messages)
+			for (const emoji of Object.keys(m.reactions ?? {}) as Reaction[])
+				m.reactions = setReaction(m.reactions, peerId, emoji, false);
+	}
+
 	/** Verified peers in voice (unverified peers are never listed or played). */
 	get voiceList() {
 		return Object.entries(this.voices)
-			.filter(([id]) => this.peers[id]?.verified)
+			.filter(([id]) => this.#welcome(id))
 			.map(([id, muted]) => ({
 				id,
 				name: this.peers[id].name,
@@ -348,7 +412,7 @@ export class Room {
 
 	get typingNames() {
 		return Object.keys(this.typing)
-			.filter((id) => this.peers[id]?.verified)
+			.filter((id) => this.#welcome(id))
 			.map((id) => this.peers[id].name);
 	}
 
@@ -410,15 +474,15 @@ export class Room {
 		this.speaking = {};
 	}
 
-	/** My voice state goes to verified peers only. */
+	/** My voice state goes to verified peers only, and to nobody I blocked. */
 	#announce(v: WireVoice) {
-		for (const [id, p] of Object.entries(this.peers)) if (p.verified) this.#sendVoice(v, id);
+		for (const id of Object.keys(this.peers)) if (this.#welcome(id)) this.#sendVoice(v, id);
 	}
 
-	/** Sends my mic only to a peer that is verified and has announced voice. */
+	/** Sends my mic only to a peer that is verified, not blocked, and has announced voice. */
 	#feed(peerId: string) {
 		if (!this.#local || this.#fed.has(peerId)) return;
-		if (!this.peers[peerId]?.verified || !(peerId in this.voices)) return;
+		if (!this.#welcome(peerId) || !(peerId in this.voices)) return;
 		this.#fed.add(peerId);
 		this.#room.addStream(this.#local, { target: peerId }).forEach((p) => p.catch(() => {}));
 	}
@@ -432,10 +496,10 @@ export class Room {
 		}
 	}
 
-	/** Plays a peer's stream only if we're in voice and their ticket verified; otherwise tears it down. */
+	/** Plays a peer's stream only if we're in voice and they're verified and not blocked; otherwise tears it down. */
 	#syncAudio(peerId: string) {
 		const stream = this.#streams.get(peerId);
-		const ok = this.inVoice && this.peers[peerId]?.verified && peerId in this.voices && stream;
+		const ok = this.inVoice && this.#welcome(peerId) && peerId in this.voices && stream;
 		const el = this.#audios.get(peerId);
 		if (!ok) {
 			if (el) {
@@ -560,9 +624,10 @@ export class Room {
 
 	/** True if anything new was added. */
 	#merge(incoming: ChatMessage[]) {
-		const next = mergeMessages(this.messages, incoming, this.#seen);
+		const wanted = incoming.filter((m) => m.mine || !this.isBlocked(m.name));
+		const next = mergeMessages(this.messages, wanted, this.#seen);
 		if (next === this.messages) {
-			// Duplicates: free any image URLs we made for them.
+			// Duplicates, or from someone I blocked: free any image URLs we made for them.
 			for (const m of incoming) if (m.image) URL.revokeObjectURL(m.image.url);
 			return false;
 		}

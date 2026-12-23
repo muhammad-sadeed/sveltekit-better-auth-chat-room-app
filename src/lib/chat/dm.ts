@@ -10,10 +10,16 @@ export const PHOTO_KEEP = 30;
 /** Photo bytes kept per sender, over all their conversations; their oldest make room. */
 export const SENDER_PHOTO_BYTES = 30 * 1024 * 1024;
 /**
- * All stored photos, reported copies included: past this nobody can send new ones (text still works).
+ * All photos in direct messages: past this the oldest make room for new ones, whoever sent them.
  * Protects the rest of the app: a full database stops sign-in too.
  */
-export const ALL_PHOTO_BYTES = 200 * 1024 * 1024;
+export const ALL_PHOTO_BYTES = 160 * 1024 * 1024;
+/** Copies of reported photos, apart from those: in all, and per reporter in 24 hours. Past it, no copy. */
+export const REPORT_PHOTO_BYTES = 40 * 1024 * 1024;
+export const REPORTER_PHOTO_BYTES = 6 * 1024 * 1024;
+/** An ended chat stays hidden this long, so it can still be reported: its newest messages only. */
+export const ENDED_DAYS = 30;
+export const ENDED_KEEP = 200;
 /** Largest still image / GIF (bytes). Base64 twice on the way up: 2 MB is 3.7 of Vercel's 4.5 MB. */
 export const MAX_STILL = 500 * 1024;
 export const MAX_GIF = 2 * 1024 * 1024;
@@ -122,6 +128,12 @@ export function addOlder(h: DmHistory, username: string, before: string, page: D
 export function pastBudget<T extends { size: number }>(photos: T[], max = SENDER_PHOTO_BYTES) {
 	let bytes = 0;
 	return photos.filter((p) => (bytes += p.size) > max);
+}
+
+/** Of `photos` (oldest first), as many as it takes to free `need` bytes. */
+export function toFree<T extends { size: number }>(photos: T[], need: number) {
+	let bytes = 0;
+	return photos.filter((p) => bytes < need && (bytes += p.size));
 }
 
 /** Unread badge text. */

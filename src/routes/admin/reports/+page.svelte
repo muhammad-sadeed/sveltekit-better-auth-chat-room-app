@@ -88,6 +88,24 @@
 	</span>
 {/snippet}
 
+{#snippet photo(id: string | null | undefined)}
+	{#if id}
+		<details class="mt-2">
+			<summary class="w-fit cursor-pointer text-sm font-medium">Show photo</summary>
+			<img
+				src="/api/report-photo/{id}"
+				alt="Reported"
+				loading="lazy"
+				class="mt-2 max-h-80 max-w-full rounded-lg"
+			/>
+		</details>
+	{:else if id === null}
+		<p class="mt-2 text-sm text-muted-foreground">
+			No photo kept: there was no room for a copy, or it has been deleted.
+		</p>
+	{/if}
+{/snippet}
+
 <svelte:boundary>
 	{#snippet pending()}
 		<Skeleton class="h-40 w-full rounded-xl" />
@@ -137,19 +155,7 @@
 						<footer class="mt-1 text-xs text-muted-foreground">
 							{dateFmt.format(r.message.ts)}
 						</footer>
-						{#if r.message.photo}
-							<details class="mt-2">
-								<summary class="w-fit cursor-pointer text-sm font-medium">Show photo</summary>
-								<img
-									src="/api/report-photo/{r.message.photo}"
-									alt="Reported"
-									loading="lazy"
-									class="mt-2 max-h-80 max-w-full rounded-lg"
-								/>
-							</details>
-						{:else if r.message.photo === null}
-							<p class="mt-2 text-sm text-muted-foreground">The photo is no longer kept.</p>
-						{/if}
+						{@render photo(r.message.photo)}
 					</blockquote>
 					<div class="flex items-center gap-2">
 						{#if r.messageDeleted}
@@ -167,6 +173,30 @@
 							</Button>
 						{/if}
 					</div>
+				{/if}
+
+				{#if r.messages && !r.messages.length}
+					<p class="text-sm text-muted-foreground">No messages to the reporter are kept.</p>
+				{:else if r.messages}
+					<details>
+						<summary class="w-fit cursor-pointer text-sm font-medium">
+							Their newest messages to the reporter ({r.messages.length})
+						</summary>
+						<ul class="mt-2 flex max-h-96 flex-col gap-3 overflow-y-auto border-l-2 pl-3 text-sm">
+							{#each r.messages as m, i (i)}
+								<li>
+									<p class="break-words whitespace-pre-wrap">{m.text}</p>
+									<time
+										class="text-xs text-muted-foreground"
+										datetime={new Date(m.ts).toISOString()}
+									>
+										{dateFmt.format(m.ts)}
+									</time>
+									{@render photo(m.photo)}
+								</li>
+							{/each}
+						</ul>
+					</details>
 				{/if}
 
 				{#if r.kind === 'user' && r.target}

@@ -7,6 +7,7 @@ import {
 	dmText,
 	joinThread,
 	pastBudget,
+	toFree,
 	type DmMessage,
 	type DmThread
 } from './dm.ts';
@@ -116,6 +117,14 @@ test('pastBudget: the newest that fit stay, everything before them goes', () => 
 	expect(pastBudget(photos, 100).map((p) => p.i)).toEqual([2, 3]);
 	expect(pastBudget(photos, 125)).toEqual([]);
 	expect(pastBudget([], 1)).toEqual([]);
+});
+
+test('toFree: the oldest, no more than it takes', () => {
+	const photos = [40, 50, 30].map((size, i) => ({ size, i }));
+	expect(toFree(photos, 41).map((p) => p.i)).toEqual([0, 1]);
+	expect(toFree(photos, 40).map((p) => p.i)).toEqual([0]);
+	expect(toFree(photos, 0)).toEqual([]);
+	expect(toFree(photos, 999)).toHaveLength(3);
 });
 
 test('badge', () => {

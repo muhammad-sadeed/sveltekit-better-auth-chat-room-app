@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { command, form, query, getRequestEvent } from '$app/server';
-import { error, invalid } from '@sveltejs/kit';
+import { error, invalid, redirect } from '@sveltejs/kit';
 import { ObjectId, type WithId } from 'mongodb';
 import { z } from 'zod';
 import {
 	CHANGED_MS,
 	DM_PAGE,
+	ENDED_DAYS,
 	MAX_GIF,
 	dmReactions,
 	dmText,
@@ -14,27 +15,43 @@ import {
 	type DmThread
 } from '#lib/chat/dm.ts';
 import { REACTIONS, cleanDim } from '#lib/chat/protocol.ts';
-import { dmPhotos, readPhoto, roomFor } from '#lib/server/dm-photos.ts';
+import { dmPhotos, readPhoto } from '#lib/server/dm-photos.ts';
+import { returnPath } from '#lib/server/after-login.ts';
 import { TOO_MANY, overLimit, rateLimit } from '#lib/server/ratelimit.ts';
 import {
 	heldByOther,
 	RESERVED,
+	MAX_BLOCKS,
 	NEWEST,
 	ONLINE_MS,
+	blockedBy,
+	blocks,
+	hasBlocked,
 	indexes,
 	pairKey,
 	profiles,
 	friendships,
 	dms,
 	calls,
+	endFriendship,
+	endedChats,
 	eraseMessage,
+	findUser,
+	finishEnded,
+	handleOf,
+	hiddenConv,
+	hideChat,
+	makeRoom,
 	namesOf,
+	notHidden,
+	photosOf,
 	prunePhotos,
 	storeDm,
 	trimConversation,
 	type Dm
 } from '#lib/server/social.ts';
 import { username } from '#lib/server/social-pure.ts';
+import { userIdArg } from '#lib/server/admin-pure.ts';
 import { rotateInboxes, topicOf } from '#lib/server/inbox-db.ts';
 import { push } from '#lib/server/push.ts';
 
@@ -47,6 +64,17 @@ function requireUser() {
 	const { locals } = getRequestEvent();
 	if (!locals.user) error(401, 'Not signed in');
 	return locals.user;
+}
+
+/** For the queries open pages poll: a tab whose session ended goes to /login, not to an error page. */
+function userOrLogin() {
+	const { locals, request } = getRequestEvent();
+	if (locals.user) return locals.user;
+	// The page that asks (queries get no `event.url`). On others, e.g. /login after a wrong password, it's
+	// a leftover query being refreshed: a redirect would reload the page and lose what it says.
+	const from = URL.parse(request.headers.get('referer') ?? '')?.pathname;
+	if (from === '/' || returnPath(from)) redirect(307, '/api/signed-out');
+	error(401, 'Not signed in');
 }
 
 function isDuplicate(e: unknown) {
@@ -95,8 +123,15 @@ export const setUsername = form(z.object({ username }), async ({ username }, iss
 });
 
 export const friends = query(async () => {
-	const user = requireUser();
-	const docs = await friendships.find({ users: user.id }).sort({ createdAt: -1 }).toArray();
+	const user = userOrLogin();
+	finishEnded();
+	const all = await friendships.find({ users: user.id }).sort({ createdAt: -1 }).toArray();
+	// Requests from people I blocked wait forever on their side, and never show on mine.
+	const asking = all.filter((f) => f.status === 'pending' && f.from !== user.id);
+	const hidden = asking.length
+		? await blocks.distinct('to', { _id: { $in: asking.map((f) => `${user.id}:${f.from}`) } })
+		: [];
+	const docs = all.filter((f) => !hidden.includes(f.from));
 	const others = docs.map((f) => f.users.find((u) => u !== user.id) ?? '');
 	const [names, handles, rings] = await Promise.all([
 		namesOf(others),
@@ -160,6 +195,8 @@ export const friends = query(async () => {
 	const list = { friends: [], incoming: [], outgoing: [] } as Record<
 		'friends' | 'incoming' | 'outgoing',
 		{
+			/** Only a friend's (null for requests). */
+			id: string | null;
 			username: string;
 			name: string;
 			image: string | null;
@@ -175,6 +212,7 @@ export const friends = query(async () => {
 		if (!u) return; // other side deleted their account
 		const who = names.get(others[i]);
 		const entry = {
+			id: f.status === 'accepted' ? others[i] : null,
 			username: u,
 			name: who?.name ?? u,
 			image: who?.image ?? null,
@@ -203,6 +241,20 @@ function lastOf(m: Pick<Dm, 'text' | 'from' | 'ts' | 'photo' | 'deleted'> | unde
 		: null;
 }
 
+/** Accepts `other`'s request to me. False if there is none (any more). */
+async function acceptFrom(me: string, other: string) {
+	const _id = pairKey(me, other);
+	const { modifiedCount } = await friendships.updateOne(
+		{ _id, status: 'pending', from: other },
+		{ $set: { status: 'accepted' } }
+	);
+	if (!modifiedCount) return false;
+	// A block made just now either deletes this friendship itself, or is seen here.
+	const blocked = await blocks.findOne({ _id: { $in: [`${me}:${other}`, `${other}:${me}`] } });
+	if (blocked) await friendships.deleteOne({ _id });
+	return !blocked;
+}
+
 export const addFriend = form(z.object({ username }), async ({ username }, issue) => {
 	const user = requireUser();
 	if (await overLimit(`friendreq:${user.id}`, 30, 3600)) invalid(issue.username(TOO_MANY));
@@ -210,14 +262,14 @@ export const addFriend = form(z.object({ username }), async ({ username }, issue
 	if (!other) invalid(issue.username('No one has that username'));
 	if (other === user.id) invalid(issue.username("That's you"));
 	const _id = pairKey(user.id, other);
+	const unblockFirst = `Unblock @${username} first`;
+	if (await hasBlocked(user.id, other)) invalid(issue.username(unblockFirst));
+	// If they blocked me, everything below looks the same to me: the request is stored (friends()
+	// hides it from them) and only their notification is left out.
 
 	// They already asked you: adding them back accepts.
-	const accept = () =>
-		friendships.updateOne(
-			{ _id, status: 'pending', from: other },
-			{ $set: { status: 'accepted' } }
-		);
-	if ((await accept()).modifiedCount) {
+	const accept = () => acceptFrom(user.id, other);
+	if (await accept()) {
 		push(other, 'accepted', user);
 		friends().refresh();
 		return { ok: 'You are now friends' };
@@ -226,13 +278,25 @@ export const addFriend = form(z.object({ username }), async ({ username }, issue
 	if (existing?.status === 'accepted') invalid(issue.username('Already friends'));
 	if (existing) invalid(issue.username('Request already sent'));
 
+	// Requests they can't see (from people they blocked) don't take up their room.
+	const unseen = await blocks.distinct('to', { from: other });
 	const [theirPending, myFriends] = await Promise.all([
-		friendships.countDocuments({ users: other, status: 'pending', from: { $ne: other } }),
+		friendships.countDocuments({
+			users: other,
+			status: 'pending',
+			from: { $nin: [other, ...unseen] }
+		}),
 		friendships.countDocuments({ users: user.id, status: 'accepted' })
 	]);
 	if (theirPending >= MAX_PENDING_IN)
 		invalid(issue.username("They can't take more requests right now"));
 	if (myFriends >= MAX_FRIENDS) invalid(issue.username('You have too many friends'));
+	// Friends again start with an empty chat: finish the job if ending the last one was cut short.
+	const left = await Promise.all([
+		dms.findOne({ conv: _id }, { projection: { _id: 1 } }),
+		endedChats.findOne({ _id, expiresAt: { $exists: false } }, { projection: { _id: 1 } })
+	]);
+	if (left.some(Boolean)) await hideChat(_id);
 	try {
 		await friendships.insertOne({
 			_id,
@@ -244,12 +308,21 @@ export const addFriend = form(z.object({ username }), async ({ username }, issue
 	} catch (e) {
 		if (!isDuplicate(e)) throw e;
 		// They sent theirs at the same moment: accept it.
-		if (!(await accept()).modifiedCount) invalid(issue.username('Request already sent'));
+		if (!(await accept())) invalid(issue.username('Request already sent'));
 		push(other, 'accepted', user);
 		friends().refresh();
 		return { ok: 'You are now friends' };
 	}
-	push(other, 'request', user);
+	const [mine, theirs] = await Promise.all([
+		hasBlocked(user.id, other),
+		hasBlocked(other, user.id)
+	]);
+	if (mine) {
+		// I blocked them from another tab meanwhile.
+		await friendships.deleteOne({ _id, status: 'pending', from: user.id });
+		invalid(issue.username(unblockFirst));
+	}
+	if (!theirs) push(other, 'request', user);
 	friends().refresh();
 	return { ok: 'Request sent' };
 });
@@ -263,12 +336,11 @@ export const respondFriend = command(
 		if (!other) error(404, 'Not found');
 		// Only the receiver can accept; either side can decline/cancel a pending request.
 		const filter = { _id: pairKey(user.id, other), status: 'pending' as const };
-		const res = accept
-			? await friendships.updateOne({ ...filter, from: other }, { $set: { status: 'accepted' } })
-			: await friendships.deleteOne(filter);
+		const ok = accept
+			? await acceptFrom(user.id, other)
+			: (await friendships.deleteOne(filter)).deletedCount > 0;
 		friends().refresh();
-		if (!('modifiedCount' in res ? res.modifiedCount : res.deletedCount))
-			error(404, 'That request is gone');
+		if (!ok) error(404, 'That request is gone');
 		if (accept) push(other, 'accepted', user);
 		// They're friends now, so handing over their poke topic is fine (the requester's tab refreshes
 		// at once). Never done for a pending request: non-friends get no topics, so incoming
@@ -285,18 +357,107 @@ export const removeFriend = command(username, async (name) => {
 	await rateLimit(`friendact:${user.id}`, 60, 600);
 	const other = await idOf(name);
 	if (!other) error(404, 'Not found');
-	const conv = pairKey(user.id, other);
+	await unfriend(user.id, other);
+	friends().refresh();
+	recentlyEnded().refresh();
+});
+
+/** Ends a friendship or a pending request, and hides what the two of them shared. */
+async function unfriend(me: string, other: string) {
+	const conv = pairKey(me, other);
 	// First and alone: a message or call being made right now either sees this (and takes itself back)
 	// or is already stored when the rest goes.
-	const gone = await friendships.deleteOne({ _id: conv });
+	const gone = await endFriendship(me, other);
 	await Promise.all([
-		dms.deleteMany({ conv }),
-		dmPhotos.deleteMany({ conv }),
+		hideChat(conv).catch(notHidden), // finishEnded gets to it
 		calls.deleteOne({ _id: conv }),
 		// The ex-friend may have kept my inbox topic (and I theirs): new ones for both.
-		gone.deletedCount && rotateInboxes(user.id, other)
+		gone && rotateInboxes(me, other)
 	]);
+}
+
+/**
+ * People whose friendship with me ended in the last ENDED_DAYS, so I can still report them, as they
+ * were called then. Nothing here may differ between "they removed me" and "they blocked me".
+ */
+export const recentlyEnded = query(async () => {
+	const user = userOrLogin();
+	const docs = await endedChats
+		.find({ users: user.id, at: { $gt: new Date(Date.now() - ENDED_DAYS * 24 * 3600_000) } })
+		.sort({ at: -1 })
+		.limit(50)
+		.toArray();
+	const again = docs.length
+		? await friendships.distinct('_id', {
+				_id: { $in: docs.map((d) => d._id) },
+				status: 'accepted'
+			})
+		: [];
+	return docs
+		.filter((d) => !again.includes(d._id))
+		.flatMap((d) => {
+			const id = d.users.find((u) => u !== user.id)!;
+			const { username, name } = d.knownAs[id];
+			return username ? [{ id, username, name }] : [];
+		});
+});
+
+export const blockedPeople = query(() => blockedBy(userOrLogin().id));
+
+/** `id`: from a verified room ticket, which outlives a username change. */
+export const blockUser = command(
+	z.object({ username, id: userIdArg.optional() }),
+	async ({ username: name, id }) => {
+		const user = requireUser();
+		await rateLimit(`block:${user.id}`, 60, 600);
+		const other = await findUser(name, id);
+		if (!other) error(404, 'Not found');
+		if (other === user.id) error(400, "That's you");
+		if (
+			(await blocks.countDocuments({ from: user.id })) >= MAX_BLOCKS &&
+			!(await hasBlocked(user.id, other))
+		)
+			error(400, `You can block up to ${MAX_BLOCKS} people. Unblock someone first`);
+		// By an id, all I may know is an old username: then it's listed under that, not today's.
+		const current = (await handleOf(other)) === `@${name}`;
+		const known = current ? (await namesOf([other])).get(other)?.name : null;
+		// First: a request or an accept in flight either sees this, or is there when the rest goes.
+		await blocks.updateOne(
+			{ _id: `${user.id}:${other}` },
+			{
+				$setOnInsert: {
+					from: user.id,
+					to: other,
+					at: new Date(),
+					username: name,
+					name: known ?? name
+				}
+			},
+			{ upsert: true }
+		);
+		await unfriend(user.id, other);
+		friends().refresh();
+		recentlyEnded().refresh();
+		blockedPeople().refresh();
+		return { id: other }; // for a report, whatever they're called by then
+	}
+);
+
+export const unblockUser = command(userIdArg, async (other) => {
+	const user = requireUser();
+	await rateLimit(`block:${user.id}`, 60, 600);
+	if (await hasBlocked(user.id, other)) {
+		// A request they sent meanwhile goes too (they see a declined one, and can ask again), so
+		// that unblocking doesn't announce it.
+		await friendships.deleteOne({
+			_id: pairKey(user.id, other),
+			status: 'pending',
+			from: other
+		});
+		await blocks.deleteOne({ _id: `${user.id}:${other}` });
+	}
 	friends().refresh();
+	blockedPeople().refresh();
 });
 
 /** A stored message as `me` sees it. */
@@ -370,7 +531,7 @@ async function threadOf(conv: string, me: string): Promise<DmThread> {
 }
 
 export const dmThread = query(username, async (name) => {
-	const user = requireUser();
+	const user = userOrLogin();
 	const other = await friendId(user.id, name);
 	const conv = pairKey(user.id, other);
 	const [names, thread, pair, theirProfile, ring] = await Promise.all([
@@ -482,7 +643,8 @@ export const sendDm = command(
 				{ projection: { _id: 1 } }
 			));
 		const upload = photo && (await readPhoto(photo.file));
-		if (upload && !(await roomFor(upload.size))) error(507, "Photos can't be sent right now");
+		if (upload && !(await makeRoom(upload.size, conv, user.id)))
+			error(507, "Photos can't be sent right now");
 		const _id = new ObjectId();
 		const photoId = photo && randomBytes(16).toString('hex');
 		await storeDm(
@@ -499,7 +661,7 @@ export const sendDm = command(
 		);
 		// Unfriended between the check and the insert: don't leave a message behind.
 		if ((await quietly(areFriends(user.id, other))) === false) {
-			await Promise.all([dms.deleteOne({ _id }), dmPhotos.deleteMany({ conv, msg: _id })]);
+			await Promise.all([dms.deleteOne({ _id }), dmPhotos.deleteMany(photosOf(conv, [_id]))]);
 			error(404, 'Not friends');
 		}
 		push(other, 'dm', user, dmText({ text, photo }));
@@ -535,7 +697,13 @@ export const deleteDm = command(
 		await rateLimit(`dmdel:${user.id}`, 60, 600);
 		const other = await friendId(user.id, name);
 		const conv = pairKey(user.id, other);
-		if (!(await eraseMessage({ _id: new ObjectId(id), conv, from: user.id })))
+		const mine = { _id: new ObjectId(id), from: user.id };
+		// In our chat as it is: what an ended one left behind isn't mine to erase any more. Erased wherever
+		// it is a moment later, as the chat may be ending right now.
+		if (
+			!(await dms.findOne({ ...mine, conv }, { projection: { _id: 1 } })) ||
+			!(await eraseMessage({ ...mine, conv: { $in: [conv, hiddenConv(conv)] } }))
+		)
 			error(404, 'That message is gone');
 		dmThread(name).refresh();
 		return { inbox: await inboxOf(user.id, other) };

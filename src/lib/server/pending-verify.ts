@@ -38,7 +38,10 @@ export async function mayVerify(cookies: Cookies, email: string) {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export const forgetVerification = (email: string) =>
+	pending.deleteOne({ _id: email.toLowerCase() });
+
 export async function endVerification(cookies: Cookies, email: string) {
 	cookies.delete(COOKIE, { path: '/' });
-	await pending.deleteOne({ _id: email.toLowerCase() });
+	await forgetVerification(email);
 }

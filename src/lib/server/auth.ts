@@ -7,7 +7,9 @@ import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
 import { db, ensureIndexes } from './mongo.ts';
 import { sendEmail } from './email.ts';
-import { pushSubs } from './push.ts';
+import { dropHandoffs } from './handoffs.ts';
+import { SESSION_SEC, pushSubs } from './push.ts';
+import { overLimit } from './ratelimit.ts';
 import { codeEmail, resetEmail } from './email-pure.ts';
 import {
 	BETTER_AUTH_URL,
@@ -16,17 +18,10 @@ import {
 	GOOGLE_CLIENT_SECRET
 } from '$app/env/private';
 
-const HTTP_BLOCKED = [
-	'/sign-up/email',
-	'/sign-in/email',
-	'/email-otp/',
-	'/forget-password/email-otp',
-	'/send-verification-email',
-	'/verify-email',
-	// Reset goes only through requestReset/resetPassword (limits, timing pad, our /reset page).
-	'/request-password-reset',
-	'/reset-password'
-];
+// Everything else goes only through our remote functions (rate limits, verify binding, confirmations):
+// over HTTP better-auth would e.g. hand out session tokens (/get-session, /list-sessions), check
+// passwords (/verify-password) or change the account behind Settings' back.
+const HTTP_ALLOWED = ['/callback/', '/error', '/ok'];
 
 // better-auth's Mongo adapter creates no indexes: without these, the session lookup on every request
 // (and sign-in by email, OTP/reset lookups) scans the whole collection. Idempotent, once per instance.
@@ -42,20 +37,28 @@ ensureIndexes(db.collection('verification'), [
 	{ key: { identifier: 1 } },
 	{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }
 ]);
-ensureIndexes(db.collection('rateLimit'), [{ key: { key: 1 } }]);
 
 export const auth = betterAuth({
 	baseURL: BETTER_AUTH_URL,
 	secret: BETTER_AUTH_SECRET,
 	database: mongodbAdapter(db),
+	// Extended at most once a day (better-auth's default updateAge).
+	session: { expiresIn: SESSION_SEC },
 	databaseHooks: {
 		session: {
+			update: {
+				// Extended (once a day while in use): its notifications last as long.
+				after: async (session) =>
+					void (await pushSubs
+						.updateMany({ sid: session?.id }, { $set: { at: new Date() } })
+						.catch((e) => console.error('push renewal failed:', e)))
+			},
 			delete: {
 				// Signed out (here, by an admin, by a password reset): that browser gets no more notifications.
-				after: async ({ id }) =>
-					void (await pushSubs
-						.deleteMany({ sid: id })
-						.catch((e) => console.error('push cleanup failed:', e)))
+				after: async ({ id, userId }) =>
+					void (await Promise.all([pushSubs.deleteMany({ sid: id }), dropHandoffs(userId)]).catch(
+						(e) => console.error('session cleanup failed:', e)
+					))
 			}
 		}
 	},
@@ -94,29 +97,35 @@ export const auth = betterAuth({
 		}),
 		sveltekitCookies(getRequestEvent)
 	],
-	// Profile pictures go only through uploadAvatar/removeAvatar (our stored bytes). Letting /update-user
-	// set any URL would let a user show someone else's avatar or a tracking pixel to their friends.
 	hooks: {
 		before: createAuthMiddleware(async (ctx) => {
-			// Email/password + code flows go only through our remote functions (rate limits, verify binding).
 			// ctx.request is set only for HTTP calls to /api/auth/*; our own auth.api.* calls pass.
-			if (ctx.request && HTTP_BLOCKED.some((p) => ctx.path.startsWith(p)))
+			if (ctx.request && !HTTP_ALLOWED.some((p) => ctx.path.startsWith(p)))
 				throw new APIError('NOT_FOUND');
-			if (
-				ctx.path === '/update-user' &&
-				ctx.body &&
-				typeof ctx.body === 'object' &&
-				'image' in ctx.body
-			)
-				throw new APIError('BAD_REQUEST', { message: 'Change your picture in Settings' });
+		}),
+		after: createAuthMiddleware(async (ctx) => {
+			// Signed in with Google while signed in already (deleting an account asks for that): the new
+			// session replaces this browser's old one instead of leaving it behind.
+			const { newSession, authCookies, secret, internalAdapter } = ctx.context;
+			if (!newSession || !ctx.path.startsWith('/callback/')) return;
+			const old = await ctx.getSignedCookie(authCookies.sessionToken.name, secret);
+			if (old && old !== newSession.session.token) await internalAdapter.deleteSession(old);
 		})
 	},
 	// The old vercel.app address stays trusted: desktop/Android shells before v1.0.1 still load it.
 	trustedOrigins: dev
 		? [BETTER_AUTH_URL, 'http://localhost:5173']
 		: [BETTER_AUTH_URL, 'https://sveltekit-better-auth-chat-room-app.vercel.app'],
-	// Memory storage is per serverless instance; the DB is shared.
-	rateLimit: { storage: 'database' },
+	// Counted like everything else (ratelimit.ts): shared by all instances, and deleted when over.
+	// better-auth's own table only drops old rows, with their IP addresses, when it happens to be used.
+	rateLimit: {
+		customStorage: {
+			consume: async (key, { max, window }) => {
+				const over = await overLimit(`auth:${key}`, max, window);
+				return { allowed: !over, retryAfter: over ? window : null };
+			}
+		}
+	},
 	// Electron loads the hosted site first-party, so cookies never need to be cross-site.
 	// `lax` still works for the OAuth callback (top-level GET) and blocks cross-site POSTs.
 	advanced: {
@@ -124,11 +133,6 @@ export const auth = betterAuth({
 		defaultCookieAttributes: {
 			sameSite: 'lax',
 			secure: true
-		}
-	},
-	user: {
-		deleteUser: {
-			enabled: true
 		}
 	}
 });

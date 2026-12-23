@@ -70,6 +70,49 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — account settings, account deletion, Privacy and Terms (Claude, via 1 agent)
+
+- Settings: change password (signs out other devices), signed-in devices (no IPs or tokens sent), delete account. `/privacy` and `/terms` are written from the code: change what's stored or for how long, change them too (and `LEGAL_UPDATED`). `LEGAL_PAGES` are public, edge-cached and up in maintenance: no user data there. `CONTACT_EMAIL` is forwarded by ImprovMX (MX on `mail.burble`).
+- better-auth over HTTP is an allow list (`HTTP_ALLOWED`: callback, error, ok). Its limiter counts in `ratelimits` (`customStorage`) and is only on in production.
+- Pass `headers` to `auth.api.signIn*`, or the session has no user agent or IP.
+- Sessions last 30 days since last use: `SESSION_SEC` in `server/push.ts`, also the TTL of `pushSubs.at`.
+- A session's `createdAt` means "really signed in": deleting an account without a password needs it under 24 h old. Anything that creates a session from another one must copy it (`createSession` with `overrideAll`), like the Android handoff. A Google sign-in over an existing session ends the old one (`hooks.after`).
+- `deleteUserFully` (`server/delete-user.ts`) is the only way to delete an account: data first, then account, username and sign-in methods in one transaction. **A new collection with user data must be added there or in `deleteSocial`, and to `/privacy`.** Deleted usernames are held 30 days as `userId: 'deleted'`.
+- Queries that open pages poll use `userOrLogin()`. It redirects to `/api/signed-out`, an endpoint, never to a page: a redirect to a page can settle the query with `undefined` and crash the open page. It reads `Referer`, since SvelteKit sends no page address with queries.
+- Pop-outs (`?overlay`) must never land on `/login` (the window has no frame): use `loginPath()`.
+- Don't start a query in the same update as a navigation inside an `$effect.root`: the effect can keep the old page's values for good (see `off` in `notify.svelte.ts`).
+- Commands can't redirect. Password fields in new forms start with `_`, so SvelteKit never echoes them.
+- TURN runs on the owner's Azure server; its usernames must not identify an account.
+- E2E: don't drop the database after the server started, or its indexes (unique, TTL) are gone.
+- Verified: security review (9 findings, fixed) + E2E on memory DB, dev and production build. Not verified: a real Google round trip, Electron, Android, Safari/Firefox, Atlas. Known: a browser that strips `Referer` shows an error instead of `/login` when its session ends; a room pop-out notices a signed-out session within 60s.
+- After the deploy, drop the old `rateLimit` collection in Atlas once (unused, holds IPs, no TTL).
+
+### 2026-12-23 — ended chats stay reportable for 30 days; full photo storage evicts the oldest (Claude, via 1 agent)
+
+- Unfriending or blocking no longer deletes the chat: `hideChat()` moves its newest 200 messages and their photos to `conv: 'ended:<pairKey>'` (`hiddenConv`) with a 30-day TTL (`expiresAt`). No friendship has that id, so pages, routes and counts don't find it. **Always look up `dms`/`dmPhotos` by `pairKey` plus a friendship check, never by "is this user in `conv`"** (only `reportMessage` does that, on purpose). One hidden chat per pair. Messages their author deleted aren't kept.
+- Run `hideChat` only after the friendship is gone. When deleting the photos of a message use `photosOf()`: the chat may be moving right now. `addFriend` hides leftovers, so friends again start empty.
+- `endFriendship()` deletes the friendship and writes `endedChats` `{_id: pairKey, users, knownAs, at, expiresAt?}` in one transaction; it feeds `recentlyEnded()` ("Recently ended chats" on /friends, both sides). Nothing there may differ between unfriended and blocked. No `expiresAt` = not hidden yet: the TTL skips it, and `finishEnded()` (from `friends()`, once a minute per instance) finishes anyone's leftovers, 30 days counted from `at`. `hideChat` only moves messages older than its own start and does nothing if they're friends again.
+- `endedChats.knownAs` and `blocks.username/name` are how people were called **then**. Never resolve the current username, name or avatar of someone removed or blocked: they could be followed through a rename. Blocking by id stores the name the caller knew.
+- `deleteDm` only takes messages of the live chat, so hidden ones can't be erased after becoming friends again.
+- `reportUser({ messages: true })` attaches up to 20 of their newest messages to the reporter (live or hidden chat, 1000 characters each, newest 3 photos copied). 30 person reports a day.
+- DM photos ≤160 MB (`ALL_PHOTO_BYTES`), measured with `collStats` on every photo (no cache; if it can't be read, photos are refused and text still works). At the ceiling (`makeRoom`) the sender's own photos past their budget go first, then the oldest of all. The 30 MB per sender doesn't count ended chats (it would let someone destroy evidence).
+- `prunePhotos` queries must only filter on and return what the index holds: even a filter on `conv` made MongoDB read the images.
+- `reportPhotos`: own 40 MB, 6 MB per reporter per 24h, never evicts DM photos. Full → the report is saved without the photo and the admin page says so. Resolving a report deletes its copies after a day (`dateCopies`), unless another open report shows them. `reportMessage` 30 a day.
+- `message-menu.svelte`: a click counts only if the press began on the menu (it can open under the finger).
+- /privacy names these numbers (200 messages, 30 days, 20 messages, 3 photos): change both.
+- Verified: review (6 findings, fixed) + E2E on memory DB. Known: an ended chat's author can't delete messages in it any more; someone blocked who renames shows in room history relayed by others until they've been in the room with me. Not verified: Atlas, real phones, Safari, Electron, screen readers.
+
+### 2026-12-23 — block people (Claude, via 1 agent)
+
+- `blocks` `{_id: from:to, from, to, at}` (user ids, cap 500, 60/10min). `blockUser` writes the block **first**, then runs `unfriend()` (same path as `removeFriend`). Every write that makes a friendship re-checks blocks afterwards, so an accepted friendship and a block never coexist, and features that need a friendship need no check of their own. **Any new way to become friends must re-check too** (`acceptFrom`).
+- The blocked person isn't told: their request is stored as pending, `friends()` hides it from the blocker, no push, not counted in the blocker's 50. Unblocking deletes it (looks declined). Someone who blocked must unblock before adding.
+- Rooms: the page load returns `blocked`, refetched on focus, on becoming visible and every 60s while visible. `Room.setBlocked` hides text, images, typing, reactions, voice and history, and withholds my voice. Use `isBlocked(name)` / `#welcome(peerId)`, not `peer.verified`, for anything shown from or sent to one peer. After awaiting `#verifying`, use its result: `this.peers[peerId]` is gone if they left. What I write still reaches them (the dialog says so). Listed as "Blocked" in who's here.
+- Block and report take the ticket's user id (`findUser`): it outlives a rename and an admin username reset. `report-dialog` `kind: 'block'` blocks first, then reports; a failed report stays open to retry.
+- Friend rows and the DM header have one "⋮" menu (`message-menu` with `label`, `focus: true`): closes on tabbing out and on a second click; long press unchanged.
+- `startCall` re-checks the friendship after writing the ring.
+- Verified: review (6 findings, fixed) + E2E on memory DB with an in-process relay (blocked user vs stranger, races, rooms incl. voice bytes, 320/375/1280). Not verified: real phones, Safari/Firefox, Electron, Android bubble, screen readers, real push.
+- Known: a modified client that sends no `hello` shows as "Unverified peer", so a block can't catch it. Relayed history is matched by @username (misses an old name never verified here, or a relayer who lies). A ring notification already on a phone can stay up to 45s after blocking.
+
 ### 2026-12-23 — notifications when Burble is closed (Claude, via 1 agent)
 
 - **Web Push** for DMs, calls, missed calls, friend requests/acceptances. Switch in Settings, one-time offer on home per account. VAPID keys derive from `BETTER_AUTH_SECRET` (rotating it makes browsers subscribe again). `pushSubs` `{_id: sha256(endpoint), userId, sid, …}`, max 10 per user, known push hosts only. `push(to, kind, from, text?)` runs after the response (`waitUntil`), never throws, logs no endpoints or text.
@@ -87,7 +130,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 - Keeps the last 1000 messages per pair. `dmThread` returns the newest 40, `dmOlder` earlier pages; `joinThread` in `chat/dm.ts` joins them. `changed` carries the last hour's reactions/deletions on older messages; if it was cut (`changedFrom`) and the tab may have missed some, it starts over. Times in it are the server's. Limits live in `chat/dm.ts`.
 - `dms` docs may have `re`, `photo {id,w,h}`, `reactions`, `deleted`, `changedAt`; old docs have none. Show text through `dmText()`, delete through `eraseMessage()` (keeps the place, removes content and photo). Deleted messages don't count as unread.
-- Photos: `dmPhotos` (stills ≤500 KB, GIFs ≤2 MB), stored in one transaction with the message (`storeDm`; needs a replica set, and `readPreference: 'primary'`). Kept: newest 30 per pair and 30 MB per sender; 50 uploads a day. `photo.id` missing = no longer available. All photos together ≤200 MB (`ALL_PHOTO_BYTES`): past it, or if the size can't be read, photos are refused and text still works. It doesn't clear itself.
+- Photos: `dmPhotos` (stills ≤500 KB, GIFs ≤2 MB), stored in one transaction with the message (`storeDm`; needs a replica set, and `readPreference: 'primary'`). Kept: newest 30 per pair and 30 MB per sender; 50 uploads a day. `photo.id` missing = no longer available. Site-wide limits: see the ended chats entry above.
 - `/api/dm-photo/<id>` only for the two people while they're friends. Anything that deletes `dms` by `conv` must delete `dmPhotos` too. Reported photos: one copy in `reportPhotos`, admins only, 90 days.
 - In `sendDm`, nothing after `storeDm` may throw except the unfriended check: the sender would send it again. Unfriending and account deletion delete the friendship first, then the messages. 2000 messages a day per account.
 - Scroller: rows need `data-message-id` on the direct children of `Content` or the position isn't held when rows load above; the "older" row sits outside `Content`. Jumps in DMs are instant.

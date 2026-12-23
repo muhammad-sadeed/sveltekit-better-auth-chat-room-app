@@ -8,6 +8,7 @@ import {
 	cleanTs,
 	makeRateGate,
 	mentionAt,
+	hidesName,
 	mentions,
 	splitMentions,
 	parseVoice,
@@ -318,4 +319,17 @@ describe('review fixes', () => {
 		const merged = mergeMessages([], [m('first', 2), m('second', 1)], new Set());
 		expect(merged.map((x) => x.key)).toEqual(['first']);
 	});
+});
+
+test('hidesName: by user id once known, else by username', () => {
+	const blocked = [
+		{ id: 'bob-id', username: 'bob' },
+		{ id: 'x-id', username: null }
+	];
+	expect(hidesName(blocked, '@bob')).toBe(true); // relayed, never met
+	expect(hidesName(blocked, '@old_bob', 'bob-id')).toBe(true); // renamed since this ticket
+	expect(hidesName(blocked, '@old_bob')).toBe(false); // can't be known
+	expect(hidesName(blocked, '@bob', 'other-id')).toBe(false); // someone else had that name then
+	expect(hidesName(blocked, '@null')).toBe(false);
+	expect(hidesName(blocked, 'Unverified peer')).toBe(false);
 });

@@ -525,7 +525,7 @@ class BubbleService : Service() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            // Persist the session cookie set by the handoff (lasts 7 days).
+            // Persist the session cookie set by the handoff (lasts 30 days).
             CookieManager.getInstance().flush()
         }
 

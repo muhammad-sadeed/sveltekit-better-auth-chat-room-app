@@ -107,5 +107,5 @@ export const roomTicket = command(
 export const mintHandoff = command(async () => {
 	const user = requireUser();
 	await rateLimit(`handoff:${user.id}`, 10, 600);
-	return mint(user.id);
+	return mint(user.id, getRequestEvent().locals.session!.createdAt);
 });

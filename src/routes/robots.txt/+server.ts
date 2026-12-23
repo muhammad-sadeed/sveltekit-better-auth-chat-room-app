@@ -1,8 +1,10 @@
+import { LEGAL_PAGES } from '#lib/legal.ts';
+
 /** A route, not a static file, so the Sitemap line follows whatever domain serves it. */
 export function GET({ url }) {
 	const body = [
 		'User-agent: *',
-		'Allow: /login',
+		...['/login', ...LEGAL_PAGES].map((p) => `Allow: ${p}`),
 		...['/api/', '/admin', '/room/', '/dm/', '/reset', '/verify', '/welcome'].map(
 			(p) => `Disallow: ${p}`
 		),

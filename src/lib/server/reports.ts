@@ -3,13 +3,15 @@ import { db, ensureIndexes } from './mongo.ts';
 
 export const REASONS = ['spam', 'harassment', 'impersonation', 'inappropriate', 'other'] as const;
 
-export const reports = db.collection<{
+export type Report = {
 	_id?: ObjectId;
 	kind: 'bug' | 'user' | 'message';
 	reporterId: string;
 	targetUserId?: string;
-	/** `photo`: id in `reportPhotos` (kept 90 days); null if it couldn't be copied. */
+	/** `photo`: id in `reportPhotos` (how long: `dateCopies` in admin.remote.ts); null if it couldn't be copied. */
 	message?: { id: string; text: string; ts: Date; from: string; photo?: string | null };
+	/** Newest first: what the reporter chose to attach when reporting a person. `photo`: as above, absent if not copied. */
+	messages?: { text: string; ts: Date; photo?: string | null }[];
 	reason: string;
 	details: string;
 	page?: string;
@@ -18,6 +20,7 @@ export const reports = db.collection<{
 	createdAt: Date;
 	resolvedAt?: Date;
 	messageDeleted?: boolean;
-}>('reports');
+};
+export const reports = db.collection<Report>('reports');
 
 ensureIndexes(reports, [{ key: { status: 1, createdAt: -1 } }]);

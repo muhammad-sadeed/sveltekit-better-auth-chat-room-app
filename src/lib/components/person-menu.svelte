@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { Ban } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import FriendAction from '#lib/components/friend-action.svelte';
 	import { friends } from '#lib/social.remote.ts';
 
 	// One shared native popover, like reaction-picker.svelte.
+	let { onblock }: { onblock: (handle: string) => void } = $props();
+
 	let el: HTMLDivElement;
 	/** Without the @. Set on first open; nothing is fetched before that. */
 	let username = $state('');
@@ -42,5 +46,17 @@
 			shown={() => el.matches(':popover-open')}
 			done={() => el.hidePopover()}
 		/>
+		<Button
+			size="sm"
+			variant="ghost"
+			class="-mx-2 justify-start px-2 text-muted-foreground"
+			onclick={() => {
+				el.hidePopover(); // focus goes back to the name, and to it again after the dialog
+				onblock(`@${username}`);
+			}}
+		>
+			<Ban />
+			Block
+		</Button>
 	{/if}
 </div>

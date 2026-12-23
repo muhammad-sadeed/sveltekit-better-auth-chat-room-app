@@ -8,3 +8,10 @@ export const AFTER_LOGIN = 'after_login';
 const PATH = /^\/(room\/[A-Za-z0-9]{1,20}|dm\/[A-Za-z0-9_]{1,20}|friends|settings)$/;
 
 export const returnPath = (v: string | undefined) => (v && PATH.test(v) ? v : null);
+
+/**
+ * Where the signed-out go. Not to /login from a pop-out (?overlay=1): its window has no frame, so that
+ * page would leave nothing to move or close it with.
+ */
+export const loginPath = (search: string) =>
+	new URLSearchParams(search).has('overlay') ? '/signed-out?overlay=1' : '/login';

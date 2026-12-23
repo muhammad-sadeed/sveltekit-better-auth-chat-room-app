@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -51,6 +51,9 @@
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import { selfId } from 'trystero';
 	import { Room, MAX_TEXT, type ChatMessage } from '#lib/chat/room.svelte.ts';
+	import { blockedPeople, unblockUser } from '#lib/social.remote.ts';
+	import { errorMessage } from '#lib/errors.ts';
+	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import { mintHandoff, roomCheckIn, roomTicket } from '#lib/rooms.remote.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -235,7 +238,21 @@
 		const setOnline = () => (online = navigator.onLine);
 		addEventListener('online', setOnline);
 		addEventListener('offline', setOnline);
-		const seen = () => document.visibilityState === 'visible' && (titleAlert = '');
+		mounted = true;
+		const seen = () => {
+			if (document.visibilityState !== 'visible') return;
+			titleAlert = '';
+			refreshBlocked();
+		};
+		// I may have blocked someone in another tab or on another device.
+		const refreshBlocked = () => {
+			if (document.visibilityState === 'visible')
+				blockedPeople()
+					.refresh()
+					.catch(() => {});
+		};
+		const blockedTimer = setInterval(refreshBlocked, 60_000);
+		addEventListener('focus', refreshBlocked);
 		document.addEventListener('visibilitychange', seen);
 		// Home offers "Rejoin" from this: note that I was here, up to the moment I go.
 		const userId = data.me.id;
@@ -252,6 +269,8 @@
 			document.removeEventListener('visibilitychange', remember);
 			removeEventListener('pagehide', remember);
 			document.removeEventListener('visibilitychange', seen);
+			clearInterval(blockedTimer);
+			removeEventListener('focus', refreshBlocked);
 			clearTimeout(flashTimer);
 			closed = true;
 			clearInterval(refresh);
@@ -317,7 +336,7 @@
 		if (!mention || mention.start === dismissed) return [];
 		const { query } = mention;
 		const names = Object.values(room?.peers ?? {})
-			.filter((p) => p.verified && p.name !== data.me.name)
+			.filter((p) => p.verified && p.name !== data.me.name && !room?.isBlocked(p.name))
 			.map((p) => p.name);
 		const found = [...new Set(names)].filter((n) => n.slice(1).startsWith(query)).sort();
 		// Already typed in full: close, so Enter sends.
@@ -419,6 +438,28 @@
 
 	let picker: ReactionPicker | undefined = $state();
 	let personMenu: PersonMenu | undefined = $state();
+	let report: ReportDialog | undefined = $state();
+
+	// Who I blocked: from the page load, then as it changes. In a $derived of its own, like bottom-nav.
+	let mounted = $state(false);
+	const blockedQuery = $derived(mounted ? blockedPeople() : undefined);
+	const blocked = $derived(blockedQuery?.current ?? data.blocked);
+	$effect(() => {
+		const [r, list] = [room, blocked];
+		untrack(() => r?.setBlocked(list));
+	});
+	const block = (name: string) =>
+		report?.show({ kind: 'block', username: name.slice(1), id: room?.idOf(name) });
+	async function unblock(name: string) {
+		const id = room?.idOf(name);
+		if (!id) return;
+		try {
+			await unblockUser(id);
+			toast.success(`Unblocked ${name}`);
+		} catch (e) {
+			toast.error(errorMessage(e));
+		}
+	}
 	const addReaction = (m: ChatMessage, button: HTMLElement) =>
 		picker?.open(button, (emoji) => room?.react(m.key, emoji));
 
@@ -1085,7 +1126,15 @@ names (hearsay, that person may never have been here). -->
 
 <ReactionPicker bind:this={picker} />
 <MessageMenu bind:this={menu} />
-<PersonMenu bind:this={personMenu} />
-<PeopleList bind:this={peopleList} {people} voices={micByName} />
+<PersonMenu bind:this={personMenu} onblock={block} />
+<PeopleList
+	bind:this={peopleList}
+	{people}
+	voices={micByName}
+	blocked={(name) => !!room?.isBlocked(name)}
+	onblock={block}
+	onunblock={unblock}
+/>
+<ReportDialog bind:this={report} />
 
 <PhotoViewer bind:src={viewer} />

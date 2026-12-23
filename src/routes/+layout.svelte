@@ -19,12 +19,13 @@
 	import { call } from '#lib/chat/call.svelte.ts';
 	import { watchNotifications } from '#lib/notify.svelte.ts';
 	import { refreshPush, watchPush } from '#lib/push.svelte.ts';
+	import { LEGAL_PAGES } from '#lib/legal.ts';
 
 	let { data, children }: LayoutProps = $props();
 
 	const SEO_DESCRIPTION =
 		'Create a private chat room, share its code, and talk browser to browser over WebRTC. Add friends by username and send direct messages.';
-	const PUBLIC_PATHS = ['/login'];
+	const PUBLIC_PATHS = ['/login', ...LEGAL_PAGES];
 
 	// Site banner: dismissible per browser session, keyed by its text. Never on pop-out overlays.
 	let dismissed = $state('');
@@ -67,7 +68,11 @@
 	// Voice calls: no call bar (or ring polling) in pop-outs or before the user is fully signed in.
 	const NO_CALLS = ['/login', '/verify', '/welcome', '/forgot', '/reset'];
 	const callsOff = $derived(
-		page.url.searchParams.has('overlay') || NO_CALLS.includes(page.url.pathname)
+		page.url.searchParams.has('overlay') ||
+			NO_CALLS.includes(page.url.pathname) ||
+			// Often signed-out visitors, and asking for friends or calls would send them to /login.
+			// Someone here during a call keeps it.
+			((LEGAL_PAGES.includes(page.url.pathname) || !!page.error) && !call.friend)
 	);
 	onMount(() => call.watch(() => callsOff));
 	// Friend requests, new DMs and missed calls as toasts (same pages as calls; one watcher per tab).
@@ -131,8 +136,8 @@
 	// Presence for friends' online dots: ping while this tab is visible (no-op when signed out).
 	onMount(() => {
 		const ping = () => {
-			// /login: nobody to mark online.
-			if (document.visibilityState === 'visible' && location.pathname !== '/login')
+			// Public pages: nobody to mark online.
+			if (document.visibilityState === 'visible' && !PUBLIC_PATHS.includes(location.pathname))
 				heartbeat().catch(() => {});
 		};
 		ping();

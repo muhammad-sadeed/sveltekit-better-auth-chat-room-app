@@ -71,7 +71,7 @@
 		</div>
 
 		<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-			{#each [['ID', u.id], ['Email', `${u.email}${u.emailVerified ? ' (verified)' : ' (unverified)'}`], ['Providers', u.providers.join(', ') || '—'], ['Created', dateFmt.format(u.createdAt)], ['Last seen', u.lastSeen ? dateFmt.format(u.lastSeen) : 'never'], ['Friends', String(u.friends)], ['Rooms', String(u.rooms)], ['Reports against', String(u.reportsAgainst)], ['Reports filed', String(u.reportsBy)]] as [k, v] (k)}
+			{#each [['ID', u.id], ['Email', `${u.email}${u.emailVerified ? ' (verified)' : ' (unverified)'}`], ['Providers', u.providers.join(', ') || '—'], ['Created', dateFmt.format(u.createdAt)], ['Last seen', u.lastSeen ? dateFmt.format(u.lastSeen) : 'never'], ['Friends', String(u.friends)], ['Rooms', String(u.rooms)], ['Reports against', String(u.reportsAgainst)], ['Reports filed', String(u.reportsBy)], ['Blocked by', String(u.blockedBy)]] as [k, v] (k)}
 				<div class="flex flex-col">
 					<dt class="text-xs text-muted-foreground">{k}</dt>
 					<dd class="break-all">{v}</dd>

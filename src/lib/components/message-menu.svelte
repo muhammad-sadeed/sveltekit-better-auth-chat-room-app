@@ -13,6 +13,8 @@
 		more?: Item[];
 		/** Opened by a click, not a press and hold: move the focus into it (and back). */
 		focus?: boolean;
+		/** What the options are for. */
+		label?: string;
 	};
 
 	// The long-press menu: one shared native popover, like reaction-picker. `manual`, because an
@@ -21,11 +23,18 @@
 	let shown = $state(false);
 	let react: Options['react'] = $state.raw();
 	let items: Item[] = $state.raw([]);
+	let label = $state('');
 	let back: HTMLElement | undefined;
+	/** The button whose press just closed its own menu: the click that follows mustn't reopen it. */
+	let toggled: HTMLElement | undefined;
+	/** Whether the last press began on the menu. */
+	let inside = false;
 
 	export async function open(anchor: HTMLElement, options: Options) {
+		if (options.focus && anchor === toggled) return void (toggled = undefined);
 		const { copy } = options;
 		react = options.react;
+		label = options.label ?? 'Message options';
 		items = [
 			...(options.items ?? []),
 			...(copy ? [{ label: 'Copy', icon: Copy, run: () => copyText(copy) }] : []),
@@ -52,6 +61,13 @@
 		el.hidePopover();
 	}
 
+	function onpress(e: PointerEvent) {
+		const target = e.target as Node;
+		toggled = shown && back?.contains(target) ? back : undefined;
+		inside = el.contains(target);
+		if (!inside) close();
+	}
+
 	function run(fn: () => void) {
 		close();
 		fn();
@@ -68,8 +84,11 @@
 </script>
 
 <svelte:window
-	onpointerdowncapture={(e) => !el.contains(e.target as Node) && close()}
-	onkeydown={(e) => e.key === 'Escape' && close()}
+	onpointerdowncapture={onpress}
+	onkeydown={(e) => {
+		toggled = undefined;
+		if (e.key === 'Escape') close();
+	}}
 	onresize={close}
 />
 
@@ -78,7 +97,12 @@
 	bind:this={el}
 	popover="manual"
 	role="group"
-	aria-label="Message options"
+	aria-label={label}
+	onfocusout={(e) => !el.contains(e.relatedTarget as Node | null) && close()}
+	onclickcapture={(e) => {
+		// It opened under the finger that is still holding the message: letting go picks nothing.
+		if (e.detail && !inside) e.stopPropagation();
+	}}
 	class="fixed inset-auto m-0 flex-col gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground shadow-md select-none open:flex"
 	{@attach (node) => node.addEventListener('mousedown', (e) => e.preventDefault())}
 >
@@ -99,7 +123,7 @@
 	{#each items as item (item.label)}
 		<button
 			type="button"
-			class="flex min-h-10 min-w-40 items-center gap-3 rounded-xl px-3 text-sm focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none active:bg-muted"
+			class="flex min-h-10 min-w-40 items-center gap-3 rounded-xl px-3 text-sm hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none active:bg-muted"
 			onclick={() => run(item.run)}
 		>
 			<item.icon class="size-4 text-muted-foreground" />
