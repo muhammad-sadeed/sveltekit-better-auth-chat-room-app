@@ -137,6 +137,19 @@
 						<footer class="mt-1 text-xs text-muted-foreground">
 							{dateFmt.format(r.message.ts)}
 						</footer>
+						{#if r.message.photo}
+							<details class="mt-2">
+								<summary class="w-fit cursor-pointer text-sm font-medium">Show photo</summary>
+								<img
+									src="/api/report-photo/{r.message.photo}"
+									alt="Reported"
+									loading="lazy"
+									class="mt-2 max-h-80 max-w-full rounded-lg"
+								/>
+							</details>
+						{:else if r.message.photo === null}
+							<p class="mt-2 text-sm text-muted-foreground">The photo is no longer kept.</p>
+						{/if}
 					</blockquote>
 					<div class="flex items-center gap-2">
 						{#if r.messageDeleted}

@@ -7,6 +7,7 @@ import { call } from '#lib/chat/call.svelte.ts';
 import { inbox } from '#lib/chat/inbox.svelte.ts';
 import { diffFriends, type FriendsSnapshot } from '#lib/notify-pure.ts';
 import { play } from '#lib/sounds.ts';
+import { tidyNotifications } from '#lib/push.svelte.ts';
 
 const NOTIFY_MS = 8000;
 const POLL_MS = 30_000;
@@ -41,8 +42,8 @@ export function watchNotifications(skip: () => boolean) {
 	let ready = false;
 	let wasSkipped = true;
 
-	const refresh = () => {
-		if (skip() || document.visibilityState !== 'visible') return;
+	const refresh = (hidden = false) => {
+		if (skip() || (!hidden && document.visibilityState !== 'visible')) return;
 		q.refresh()
 			.then(() => {
 				if (ready || skip()) return;
@@ -67,6 +68,9 @@ export function watchNotifications(skip: () => boolean) {
 				refresh();
 			}
 			if (!cur || !ready) return;
+			// Fetched only for the tab title (see offDm): the toasts wait until the tab is looked at.
+			if (document.visibilityState !== 'visible' && !POKE_OWNED.includes(page.route.id ?? ''))
+				return;
 			const old = prev;
 			prev = cur;
 			if (!old) return;
@@ -119,18 +123,64 @@ export function watchNotifications(skip: () => boolean) {
 	};
 
 	// The call module's poke handler already refreshes friends() on home, /friends and DM pages.
-	const offDm = inbox.on('dm', () => POKE_OWNED.includes(page.route.id ?? '') || refresh());
-	const offFriend = inbox.on('friend', refresh);
+	const offDm = inbox.on('dm', () => POKE_OWNED.includes(page.route.id ?? '') || refresh(true));
+	const offFriend = inbox.on('friend', () => refresh());
 	const timer = setInterval(() => polled() || refresh(), POLL_MS);
 	const onVisible = () => (!ready || !polled()) && refresh();
 	document.addEventListener('visibilitychange', onVisible);
 
+	const stopUnread = showUnread(skip);
 	return () => {
 		stopEffect();
+		stopUnread();
 		call.onMissed = null;
 		offDm();
 		offFriend();
 		clearInterval(timer);
 		document.removeEventListener('visibilitychange', onVisible);
+	};
+}
+
+/**
+ * Unread messages in the tab title ("(3) Settings · Burble") and on the installed app's icon; also
+ * takes down notifications for what was read (here, or on another device).
+ */
+function showUnread(skip: () => boolean) {
+	const q = friends();
+	let prefix = '';
+	const setTitle = (next: string) => {
+		const own = document.title.startsWith(prefix)
+			? document.title.slice(prefix.length)
+			: document.title;
+		prefix = next;
+		if (document.title !== next + own) document.title = next + own;
+	};
+	// Pages set their own titles (navigation, a room's "@sara mentioned you"): put the count back.
+	const titles = new MutationObserver(() => setTitle(prefix));
+	titles.observe(document.head, { childList: true, subtree: true, characterData: true });
+	const stop = $effect.root(() => {
+		$effect(() => {
+			const list = skip() ? null : q.current;
+			const visible = document.visibilityState === 'visible';
+			// The chat being looked at is read (the server hears of it a moment later).
+			const open = visible && page.route.id === '/dm/[username]' ? page.params.username : null;
+			const unread =
+				list?.friends.reduce((n, f) => n + (f.username === open ? 0 : f.unread), 0) ?? 0;
+			setTitle(unread ? `(${unread > 99 ? '99+' : unread}) ` : '');
+			if (!list) return;
+			navigator.setAppBadge?.(unread).catch(() => {}); // 0 clears it
+			if (!visible) return;
+			void tidyNotifications((tag) => {
+				const [kind, name] = tag.split(':');
+				if (kind === 'req') return !list.incoming.some((p) => p.username === name);
+				if (kind === 'dm')
+					return name === open || !list.friends.some((f) => f.username === name && f.unread);
+				return kind === 'call' && name === open;
+			}).catch(() => {});
+		});
+	});
+	return () => {
+		stop();
+		titles.disconnect();
 	};
 }

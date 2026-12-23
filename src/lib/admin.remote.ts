@@ -4,6 +4,7 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { auth } from '#lib/server/auth.ts';
 import { avatars } from '#lib/server/avatars.ts';
+import { reportPhotos } from '#lib/server/dm-photos.ts';
 import { adminlog, isAdmin, logAdmin, requireAdmin } from '#lib/server/admin.ts';
 import {
 	docJson,
@@ -17,12 +18,13 @@ import {
 import { PROTECTED, collectionOf, idFilter } from '#lib/server/admin-db.ts';
 import { getSiteConfig, setSiteConfig } from '#lib/server/site.ts';
 import { db } from '#lib/server/mongo.ts';
+import { pushSubs } from '#lib/server/push.ts';
 import { reports } from '#lib/server/reports.ts';
 import { ROOM_CODE, rooms } from '#lib/server/rooms.ts';
 import {
 	HOLD_DAYS,
 	deleteSocial,
-	dms,
+	eraseMessage,
 	friendships,
 	profiles,
 	usernameHolds
@@ -327,16 +329,19 @@ export const adminReports = query(
 				docs.flatMap((d) => [d.reporterId, d.targetUserId].filter((x): x is string => !!x))
 			)
 		];
-		const [names, usernameMap] = await Promise.all([
+		const [names, usernameMap, photos] = await Promise.all([
 			users()
 				.find(
 					{ _id: { $in: ids.filter(ObjectId.isValid).map((i) => new ObjectId(i)) } },
 					{ projection: { name: 1 } }
 				)
 				.toArray(),
-			usernames(ids)
+			usernames(ids),
+			reportPhotos.distinct('_id', { _id: { $in: docs.flatMap((d) => d.message?.photo ?? []) } })
 		]);
 		const nameMap = new Map(names.map((n) => [n._id.toString(), String(n.name ?? '')]));
+		/** Null: the message had a photo, but its copy expired or was never made. */
+		const photoOf = (id?: string | null) => (id && !photos.includes(id) ? null : id);
 		const who = (id?: string) =>
 			id
 				? { id, name: nameMap.get(id) ?? 'Deleted user', username: usernameMap.get(id) ?? null }
@@ -354,7 +359,9 @@ export const adminReports = query(
 				createdAt: d.createdAt.getTime(),
 				reporter: who(d.reporterId),
 				target: who(d.targetUserId),
-				message: d.message ? { text: d.message.text, ts: d.message.ts.getTime() } : undefined,
+				message: d.message
+					? { text: d.message.text, ts: d.message.ts.getTime(), photo: photoOf(d.message.photo) }
+					: undefined,
 				messageDeleted: d.messageDeleted ?? false
 			}))
 		};
@@ -433,6 +440,7 @@ export const adminRevokeSession = command(z.string().max(100), async (id) => {
 	});
 	if (!doc) error(404, 'Not found');
 	await sessions().deleteOne({ _id: doc._id });
+	await pushSubs.deleteMany({ sid: String(doc._id) });
 	await logAdmin(admin.id, 'revokeSession', String(doc.userId), id);
 	await adminStats().refresh();
 });
@@ -492,16 +500,16 @@ export const adminDeleteReportedMessage = command(z.string().max(100), async (id
 	const report = await reports.findOne({ _id: oid(id) });
 	if (!report) error(404, 'Not found');
 	if (report.kind !== 'message' || !report.message) error(400, 'Not a message report');
-	const res = ObjectId.isValid(report.message.id)
-		? await dms.deleteOne({ _id: new ObjectId(report.message.id) })
-		: { deletedCount: 0 };
+	const deleted =
+		ObjectId.isValid(report.message.id) &&
+		(await eraseMessage({ _id: new ObjectId(report.message.id) }));
 	await reports.updateOne(
 		{ _id: report._id },
 		{ $set: { messageDeleted: true, status: 'resolved', resolvedAt: new Date() } }
 	);
 	await logAdmin(admin.id, 'deleteMessage', report.message.from, id);
 	await adminStats().refresh();
-	return { deleted: res.deletedCount > 0 };
+	return { deleted };
 });
 
 // ---- Audit log ----
@@ -605,7 +613,7 @@ export const adminDocs = query(
 		const [total, docs] = await Promise.all([
 			c.countDocuments(filter),
 			c
-				.find(filter)
+				.find(filter, { projection: { data: 0 } }) // stored images: megabytes per page
 				.sort({ _id: -1 })
 				.skip(page * DOC_PAGE)
 				.limit(DOC_PAGE)

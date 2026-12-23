@@ -10,14 +10,15 @@
 	import { resolve } from '$app/paths';
 	import Logo from '#lib/components/logo.svelte';
 	import { X } from '@lucide/svelte';
-	import { onNavigate } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { goto, onNavigate } from '$app/navigation';
+	import { onMount, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { isAndroidApp } from '#lib/android.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { heartbeat } from '#lib/social.remote.ts';
 	import { call } from '#lib/chat/call.svelte.ts';
 	import { watchNotifications } from '#lib/notify.svelte.ts';
+	import { refreshPush, watchPush } from '#lib/push.svelte.ts';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -71,6 +72,26 @@
 	onMount(() => call.watch(() => callsOff));
 	// Friend requests, new DMs and missed calls as toasts (same pages as calls; one watcher per tab).
 	onMount(() => watchNotifications(() => callsOff));
+
+	// Notifications while Burble is closed (Web Push). Again after each sign-in or sign-out, also where
+	// those land on /login, /verify or /welcome: the account may differ.
+	onMount(watchPush);
+	$effect(() => {
+		void (callsOff && page.url.pathname);
+		// Untracked: it reads the page's address, which would repeat it on every navigation.
+		untrack(refreshPush).catch(() => {}); // next load tries again
+	});
+	// A clicked notification: the service worker asks which tab can take it, then tells it where to go.
+	onMount(() => {
+		const onMessage = (e: MessageEvent) => {
+			if (e.data?.free && page.route.id !== '/room/[code]' && !page.url.searchParams.has('overlay'))
+				e.ports[0]?.postMessage(true);
+			else if (typeof e.data?.goto === 'string' && e.data.goto !== location.pathname)
+				void goto(e.data.goto);
+		};
+		navigator.serviceWorker?.addEventListener('message', onMessage);
+		return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+	});
 
 	// Connectivity. Rooms show their own offline status, so no toast there (shown after leaving, if
 	// still offline). Offline shorter than 2s (flapping) shows nothing; "Back online" only follows a

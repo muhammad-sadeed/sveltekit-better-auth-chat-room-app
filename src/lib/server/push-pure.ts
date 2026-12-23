@@ -1,0 +1,122 @@
+import { createECDH, createHmac } from 'node:crypto';
+import { preview } from '#lib/notify-pure.ts';
+
+// Dependency-free parts of push.ts (unit testable without the SvelteKit env).
+
+/**
+ * VAPID key pair (P-256, base64url) derived from the app secret, so no extra env var is needed and
+ * every server instance agrees on it. Rotating the secret makes browsers re-subscribe on next load.
+ */
+export function vapidKeys(secret: string) {
+	const ecdh = createECDH('prime256v1');
+	for (let i = 0; ; i++) {
+		const key = createHmac('sha256', secret).update(`burble/vapid-p256/v1:${i}`).digest();
+		try {
+			ecdh.setPrivateKey(key);
+		} catch {
+			continue; // not a valid scalar (about 1 in 2^32)
+		}
+		return {
+			publicKey: ecdh.getPublicKey('base64url'),
+			privateKey: key.toString('base64url')
+		};
+	}
+}
+
+const HOSTS =
+	/^(fcm\.googleapis\.com|[a-z0-9.-]+\.(push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com))$/;
+
+/** Clients choose the endpoint we POST to: only the browsers' own push services (no SSRF). */
+export function isPushEndpoint(s: string) {
+	if (!URL.canParse(s)) return false;
+	const u = new URL(s);
+	return u.protocol === 'https:' && !u.port && !u.username && !u.password && HOSTS.test(u.hostname);
+}
+
+export type PushKind = 'dm' | 'dmgone' | 'call' | 'missed' | 'callover' | 'request' | 'accepted';
+
+/** What the service worker gets (src/service-worker.ts). `tag`: a newer one replaces the shown one. */
+export type PushMessage = {
+	title: string;
+	body?: string;
+	tag: string;
+	url: string;
+	/** Sound/vibrate again when it replaces one with the same tag. */
+	renotify?: boolean;
+	silent?: boolean;
+	/** A ring. Stays on screen until answered or dismissed (where supported). */
+	sticky?: boolean;
+	/** The ring was answered or declined on another device: take it down. */
+	close?: boolean;
+	/** When it happened (ms), set by push.ts. The end of a ring counts as 1 ms after its start. */
+	at?: number;
+};
+
+const DAY = 24 * 3600;
+
+/** Message, TTL (seconds a push service keeps it for an offline device) and urgency for one event. */
+export function pushFor(
+	kind: PushKind,
+	who: { name: string; username: string },
+	text = ''
+): { message: PushMessage; ttl: number; urgency: 'normal' | 'high' } {
+	const { name, username } = who;
+	const dm = `/dm/${username}`;
+	const call = { tag: `call:${username}`, url: dm };
+	switch (kind) {
+		case 'dm':
+		case 'dmgone': // the last one was deleted: corrects what's on screen, without a sound
+			return {
+				message: {
+					title: name,
+					body: preview(text, 120),
+					tag: `dm:${username}`,
+					url: dm,
+					renotify: kind === 'dm',
+					silent: kind === 'dmgone'
+				},
+				ttl: DAY,
+				urgency: 'high'
+			};
+		case 'call':
+			return {
+				message: {
+					title: `${name} is calling`,
+					body: 'Open Burble to answer',
+					...call,
+					renotify: true,
+					sticky: true
+				},
+				ttl: 45,
+				urgency: 'high'
+			};
+		case 'missed':
+			return {
+				message: { title: `Missed call from ${name}`, ...call },
+				ttl: 3 * DAY,
+				urgency: 'normal'
+			};
+		case 'callover':
+			return { message: { title: 'Call ended', ...call, close: true }, ttl: 45, urgency: 'high' };
+		case 'request':
+			return {
+				message: {
+					title: `@${username} sent you a friend request`, // a stranger: display names can say anything
+					tag: `req:${username}`,
+					url: '/friends'
+				},
+				ttl: 3 * DAY,
+				urgency: 'normal'
+			};
+		case 'accepted':
+			return {
+				message: {
+					title: `${name} accepted your friend request`,
+					tag: `acc:${username}`,
+					url: dm
+				},
+				ttl: 3 * DAY,
+				urgency: 'normal'
+			};
+	}
+}

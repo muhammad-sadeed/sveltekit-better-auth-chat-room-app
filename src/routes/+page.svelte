@@ -15,6 +15,7 @@
 	import { friends } from '#lib/social.remote.ts';
 	import RecentChats from '#lib/components/recent-chats.svelte';
 	import RejoinRoom from '#lib/components/rejoin-room.svelte';
+	import PushPrompt from '#lib/components/push-prompt.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import ToggleTheme from '#lib/components/ui/theme-toggle/Toggle.svelte';
 	import { page } from '$app/state';
@@ -205,6 +206,10 @@
 				</p>
 			</div>
 
+			{#if (await friends()).friends.length > 0}
+				<PushPrompt userId={data.userId} />
+			{/if}
+
 			<div class="relative grid gap-4 md:grid-cols-2">
 				<RejoinRoom userId={data.userId} />
 				<Card.Root>
@@ -280,8 +285,8 @@
 			<div class="md:hidden"><RecentChats /></div>
 
 			<p class="text-center text-xs text-muted-foreground">
-				Room messages travel directly between browsers. Direct messages are kept on the server (last
-				20 per friend).
+				Room messages travel directly between browsers. Direct messages are kept on the server (the
+				last 1,000 messages and 30 photos per friend).
 			</p>
 		</main>
 	</div>

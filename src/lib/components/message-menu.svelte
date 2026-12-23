@@ -5,7 +5,15 @@
 	import { REACTIONS, type Reaction } from '#lib/chat/protocol.ts';
 
 	type Item = { label: string; icon: Component; run: () => void };
-	type Options = { react?: (emoji: Reaction) => void; copy?: string; items?: Item[] };
+	type Options = {
+		react?: (emoji: Reaction) => void;
+		items?: Item[];
+		copy?: string;
+		/** Below Copy. */
+		more?: Item[];
+		/** Opened by a click, not a press and hold: move the focus into it (and back). */
+		focus?: boolean;
+	};
 
 	// The long-press menu: one shared native popover, like reaction-picker. `manual`, because an
 	// `auto` one is light-dismissed by the release of the very press that opened it.
@@ -13,13 +21,15 @@
 	let shown = $state(false);
 	let react: Options['react'] = $state.raw();
 	let items: Item[] = $state.raw([]);
+	let back: HTMLElement | undefined;
 
 	export async function open(anchor: HTMLElement, options: Options) {
 		const { copy } = options;
 		react = options.react;
 		items = [
 			...(options.items ?? []),
-			...(copy ? [{ label: 'Copy', icon: Copy, run: () => copyText(copy) }] : [])
+			...(copy ? [{ label: 'Copy', icon: Copy, run: () => copyText(copy) }] : []),
+			...(options.more ?? [])
 		];
 		if (!react && !items.length) return;
 		el.showPopover();
@@ -31,11 +41,14 @@
 		const top = a.top - h - 4 >= 8 ? a.top - h - 4 : a.bottom + 4;
 		el.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
 		el.style.top = `${Math.max(8, Math.min(top, innerHeight - h - 8))}px`;
+		back = options.focus ? anchor : undefined;
+		if (back) el.querySelector('button')?.focus();
 	}
 
 	function close() {
 		if (!shown) return;
 		shown = false;
+		if (el.contains(document.activeElement)) back?.focus();
 		el.hidePopover();
 	}
 

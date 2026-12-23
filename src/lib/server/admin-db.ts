@@ -5,7 +5,7 @@ import { valueCandidates } from './admin-pure.ts';
 
 /** Collections `adminDeleteDoc` refuses (use the user tools, which clean up everything). */
 // users/accounts: delete via Users (full cleanup); adminlog + reports: audit trail and evidence stay tamper-free.
-export const PROTECTED = new Set(['user', 'account', 'adminlog', 'reports']);
+export const PROTECTED = new Set(['user', 'account', 'adminlog', 'reports', 'reportPhotos']);
 
 /** The collection must exist (404 otherwise), so a typed name can't create or probe anything else. */
 export async function collectionOf(name: string) {

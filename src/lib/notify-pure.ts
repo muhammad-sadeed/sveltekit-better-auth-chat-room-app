@@ -1,7 +1,7 @@
 export type FriendEntry = {
 	username: string;
 	name: string;
-	last: { text: string; mine: boolean; ts: number } | null;
+	last: { text: string; mine: boolean; ts: number; deleted?: true } | null;
 };
 export type FriendsSnapshot = {
 	friends: FriendEntry[];
@@ -16,11 +16,12 @@ export type Notice =
 
 const PREVIEW = 80;
 
-/** Plain-text preview: control chars out (they're rendered as text, never HTML), cut at PREVIEW. */
-export function preview(text: string) {
+/** Plain-text preview: control chars out (they're rendered as text, never HTML), cut at `max`. */
+export function preview(text: string, max = PREVIEW) {
 	// eslint-disable-next-line no-control-regex
 	const t = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
-	return t.length > PREVIEW ? t.slice(0, PREVIEW - 1) + '…' : t;
+	// Cut by code point: half an emoji would show as "�".
+	return t.length > max ? [...t].slice(0, max - 1).join('') + '…' : t;
 }
 
 /**
@@ -46,7 +47,7 @@ export function diffFriends(
 			continue; // a brand new friendship has no "new message" to announce
 		}
 		if (!ctx.visible || ctx.openDm === p.username) continue;
-		if (p.last && !p.last.mine && p.last.ts > (before.last?.ts ?? 0))
+		if (p.last && !p.last.mine && !p.last.deleted && p.last.ts > (before.last?.ts ?? 0))
 			out.push({ kind: 'dm', username: p.username, name: p.name, text: preview(p.last.text) });
 	}
 	return out;
