@@ -34,6 +34,9 @@
 	import PersonMenu from '#lib/components/person-menu.svelte';
 	import MessageQuote from '#lib/components/message-quote.svelte';
 	import { play } from '#lib/sounds.ts';
+	import { dayLabel } from '#lib/chat/day.ts';
+	import { today } from '#lib/chat/today.svelte.ts';
+	import ScrollOnSend from '#lib/components/scroll-on-send.svelte';
 	import ReactionPicker from '#lib/components/reaction-picker.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
@@ -128,9 +131,12 @@
 	let dragging = $state(false);
 	let viewer: string | null = $state(null);
 
+	/** Messages I sent from here: each one scrolls the list to the end. */
+	let sends = $state(0);
 	async function sendFiles(files: Iterable<File>) {
 		const images = [...files].filter((f) => f.type.startsWith('image/'));
 		if (!images.length) return;
+		sends++;
 		// Taken once for the batch, so a reply picked during an upload is left alone.
 		const target = replyTo;
 		replyTo = undefined;
@@ -242,6 +248,7 @@
 		const t = text.trim();
 		if (!t || !room) return;
 		room.send(t, replyTo?.id);
+		sends++;
 		room.setTyping(false);
 		replyTo = undefined;
 		mention = null;
@@ -476,7 +483,7 @@ names (hearsay, that person may never have been here). -->
 
 <div
 	class={[
-		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px))] flex-col md:h-dvh',
+		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px)-var(--banner-h,0px))] flex-col md:h-[calc(100dvh-var(--banner-h,0px))]',
 		overlay ? 'p-1' : 'max-w-3xl sm:p-4'
 	]}
 >
@@ -536,7 +543,9 @@ names (hearsay, that person may never have been here). -->
 			<header class="flex items-center justify-between gap-3 border-b px-4 py-3">
 				<div class="flex min-w-0 flex-col gap-1">
 					{#if roomGone}
-						<span class="font-mono text-base font-medium tracking-wider tabular-nums">
+						<span
+							class="font-mono text-base font-medium tracking-wider whitespace-nowrap tabular-nums"
+						>
 							{prettyCode}
 						</span>
 					{:else}
@@ -546,7 +555,9 @@ names (hearsay, that person may never have been here). -->
 							title="Copy room code"
 							class="group -mx-2 flex w-fit items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
 						>
-							<span class="font-mono text-base font-medium tracking-wider tabular-nums">
+							<span
+								class="font-mono text-base font-medium tracking-wider whitespace-nowrap tabular-nums"
+							>
 								{prettyCode}
 							</span>
 							<span class="relative size-4 text-muted-foreground group-hover:text-foreground">
@@ -596,14 +607,14 @@ names (hearsay, that person may never have been here). -->
 						<Button
 							variant="ghost"
 							size="sm"
-							class="text-muted-foreground"
+							class="text-muted-foreground max-sm:size-8 max-sm:p-0"
 							onclick={joinVoice}
 							disabled={!room || joiningVoice}
 							loading={joiningVoice}
 							title="Talk with everyone in this room"
 						>
 							<Mic />
-							Join voice
+							<span class="max-sm:sr-only">Join voice</span>
 						</Button>
 					{/if}
 					{#if (canPopOut || canBubble) && !roomGone}
@@ -620,9 +631,15 @@ names (hearsay, that person may never have been here). -->
 						</Button>
 					{/if}
 					<AlwaysOnTopToggle variant="ghost" size="icon-sm" />
-					<Button variant="ghost" size="sm" href="/" class="text-muted-foreground">
+					<Button
+						variant="ghost"
+						size="sm"
+						href="/"
+						class="text-muted-foreground max-sm:size-8 max-sm:p-0"
+						title="Leave"
+					>
 						<LogOut />
-						Leave
+						<span class="max-sm:sr-only">Leave</span>
 					</Button>
 				</div>
 			</header>
@@ -660,6 +677,7 @@ names (hearsay, that person may never have been here). -->
 		{/if}
 
 		<MessageScroller.Provider autoScroll>
+			<ScrollOnSend {sends} />
 			<MessageScroller.Root class="min-h-0 flex-1">
 				<MessageScroller.Viewport>
 					<MessageScroller.Content
@@ -680,8 +698,17 @@ names (hearsay, that person may never have been here). -->
 						{:else}
 							{@const list = room?.messages ?? []}
 							{#each list as m, i (m.key)}
-								{@const first = startsGroup(list, i)}
-								<div in:fly={enter} class={first && i > 0 ? 'pt-4' : ''}>
+								{@const day = dayLabel(m.ts, list[i - 1]?.ts, today())}
+								{@const first = !!day || startsGroup(list, i)}
+								<div in:fly={enter} class={['flex flex-col', first && i > 0 && 'pt-4']}>
+									{#if day}
+										<p
+											aria-live="off"
+											class="self-center pb-3 text-xs font-medium text-muted-foreground"
+										>
+											{day}
+										</p>
+									{/if}
 									<MessageScroller.Item messageId={m.key}>
 										{@const marked = forMe(m)}
 										<Message.Root
@@ -869,7 +896,7 @@ names (hearsay, that person may never have been here). -->
 			{/if}
 		</p>
 
-		<div class="relative">
+		<div class="relative" data-composer>
 			<!-- Floats over the messages, so opening it moves nothing. -->
 			<div
 				id="mention-list"

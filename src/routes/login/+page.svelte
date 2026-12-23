@@ -128,8 +128,12 @@
 									id="name"
 									placeholder="Your name"
 									autocomplete="name"
+									maxlength={40}
 									required
 								/>
+								{#each signUp.fields.name.issues() ?? [] as issue (issue.message)}
+									<p class="text-sm text-destructive">{issue.message}</p>
+								{/each}
 							</div>
 							<div class="grid gap-2">
 								<Label for="email">Email</Label>
@@ -140,16 +144,24 @@
 									autocomplete="email"
 									required
 								/>
+								{#each signUp.fields.email.issues() ?? [] as issue (issue.message)}
+									<p class="text-sm text-destructive">{issue.message}</p>
+								{/each}
 							</div>
 							<div class="grid gap-2">
 								<Label for="password">Password</Label>
 								<Input
 									{...signUp.fields.password.as('password')}
 									id="password"
-									placeholder="At least 8 characters"
+									placeholder="Password"
 									autocomplete="new-password"
 									required
 								/>
+								{#each signUp.fields.password.issues() ?? [] as issue (issue.message)}
+									<p class="text-sm text-destructive">{issue.message}</p>
+								{:else}
+									<p class="text-sm text-muted-foreground">At least 8 characters</p>
+								{/each}
 							</div>
 							<div class="grid gap-2">
 								<Label for="confirm">Confirm password</Label>
@@ -183,6 +195,9 @@
 									autocomplete="email"
 									required
 								/>
+								{#each signIn.fields.email.issues() ?? [] as issue (issue.message)}
+									<p class="text-sm text-destructive">{issue.message}</p>
+								{/each}
 							</div>
 							<div class="grid gap-2">
 								<div class="flex items-center justify-between">

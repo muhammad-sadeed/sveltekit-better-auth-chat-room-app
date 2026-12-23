@@ -69,6 +69,16 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-23 — polish 1: small bugs before new features (Claude, via 1 agent)
+
+- **DM drafts** are kept per friend (`drafts` on the DM page, which is reused between chats; a Map, since `@constructor` is a valid username): a half-typed message used to follow you into the next chat. A failed send goes back to its own friend's draft.
+- **Return after sign-in**: a signed-out full-page visit to a room, DM, /friends or /settings sets the `after_login` cookie (1h, httpOnly); the first `/` request by a verified user with a username consumes it (`gate()` in hooks). Strict path regex on read (`server/after-login.ts`). In-app navigations don't set it and `signOut` clears it, so the next account isn't sent to the last one's page.
+- **Sign-up** shows why a field was refused. Sign-in never states password rules: a wrong length is "Invalid email or password".
+- **Installed web app** no longer counts as the Android shell (manifest `start_url` was `/?source=twa`; flag renamed to `p2p_twa` / `p2p:twa` to clear old ones). It made Pop out leave the room.
+- **Chats**: day separators (`chat/day.ts`), my own message always scrolls into view (`scroll-on-send.svelte`; the list otherwise only follows at the bottom), toasts sit above the composer (`data-composer`), the site banner no longer pushes it off screen (`--banner-h`), the room header is icon-only on phones so the code stays on one line.
+- Known: a web app installed on Android before this may still show Pop out until Chrome refreshes its manifest.
+- Verified: review + E2E on memory DB (sign-in 55 checks, chats 24). Not verified: real Google sign-in return, real phones, Android shell, installed iPhone app.
+
 ### 2026-12-23 — add friend from a room, code box takes the code as shown (Claude)
 
 - Clicking someone's `@username` in a room (message header, voice strip) opens `person-menu.svelte`: Add friend / Accept friend request / Request sent / You're friends. It reuses the `addFriend` form through `.for(username)`, so all server rules apply. Relayed ("· earlier") names stay plain text: they're hearsay.

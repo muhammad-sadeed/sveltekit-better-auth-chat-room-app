@@ -2,6 +2,7 @@
 	import { errorMessage } from '#lib/errors.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -34,13 +35,19 @@
 	import { reloadOn503 } from '#lib/reload503.ts';
 	import { play } from '#lib/sounds.ts';
 	import { friendArrival } from '#lib/notify-pure.ts';
+	import { dayLabel } from '#lib/chat/day.ts';
+	import { today } from '#lib/chat/today.svelte.ts';
+	import ScrollOnSend from '#lib/components/scroll-on-send.svelte';
 
 	let { data } = $props();
 
 	const MAX_TEXT = 4000;
-	let text = $state('');
-	let pendingSeq = 0;
-	let sending = $state(0); // a failed send restores `text`: don't reload before it does
+	/** Unsent text per friend: this page is reused when switching between DMs. (Not an object: @constructor is a valid username.) */
+	const drafts = new SvelteMap<string, string>();
+	const text = $derived(drafts.get(data.username) ?? '');
+	const unsent = $derived([...drafts].filter(([, t]) => t.trim()));
+	let pendingSeq = $state(0);
+	let sending = $state(0); // a failed send restores its draft: don't reload before it does
 	let report: ReportDialog | undefined = $state();
 	let canPopOut = $state(false);
 	let canExpand = $state(false);
@@ -80,11 +87,12 @@
 
 	// This tab just marked the friend's messages read: poke them so their "Seen" shows now. Once per
 	// marker (an optimistic send copies the field into a new value).
-	const readPoked: Record<string, number> = {}; // per username: the page is reused across DMs
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- reading it must not re-run the effect
+	const readPoked = new Map<string, number>(); // per username: the page is reused across DMs
 	$effect(() => {
 		const r = dmThread(data.username).current?.readPoke;
-		if (r && r.at > (readPoked[data.username] ?? 0)) {
-			readPoked[data.username] = r.at;
+		if (r && r.at > (readPoked.get(data.username) ?? 0)) {
+			readPoked.set(data.username, r.at);
 			void inbox.poke(r.inbox, 'dm');
 		}
 	});
@@ -101,22 +109,23 @@
 
 	async function send(e: SubmitEvent) {
 		e.preventDefault();
+		const to = data.username;
 		const t = text.trim();
 		if (!t) return;
 		// Show it right away; the server's refreshed thread replaces the placeholder when it lands.
-		text = '';
+		drafts.set(to, '');
 		sending++;
 		const optimistic = { id: `pending-${++pendingSeq}`, mine: true, text: t, ts: Date.now() };
 		try {
-			const sent = await sendDm({ username: data.username, text: t }).updates(
-				dmThread(data.username).withOverride((cur) => ({
+			const sent = await sendDm({ username: to, text: t }).updates(
+				dmThread(to).withOverride((cur) => ({
 					...cur,
 					messages: [...cur.messages, optimistic]
 				}))
 			);
 			void inbox.poke(sent.inbox, 'dm');
 		} catch (err) {
-			if (!text) text = t; // give the text back so it isn't lost
+			if (!drafts.get(to)) drafts.set(to, t); // give the text back so it isn't lost
 			toast.error(errorMessage(err, "Couldn't send that message"));
 		} finally {
 			sending--;
@@ -160,7 +169,7 @@
 
 <div
 	class={[
-		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px))] flex-col',
+		'mx-auto flex h-[calc(100dvh-var(--call-bar-h,0px)-var(--banner-h,0px))] flex-col',
 		overlay ? 'p-1 md:h-dvh' : 'max-w-3xl sm:p-4 md:h-full md:max-w-none md:p-0'
 	]}
 >
@@ -190,7 +199,7 @@
 				{@const notFriends = status === 404}
 				<div
 					class="m-auto flex max-w-xs flex-col items-center gap-3 px-6 text-center"
-					{@attach () => reloadOn503(status, sending > 0 || !!text.trim())}
+					{@attach () => reloadOn503(status, sending > 0 || unsent.length > 0)}
 				>
 					<span
 						class="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
@@ -206,10 +215,10 @@
 								? 'Add them from your friends list to send messages.'
 								: 'Check your connection and try again.'}
 						</p>
-						<!-- The composer is gone with the thread: keep a half-typed message copyable. -->
-						{#if text.trim()}
-							<p class="text-sm break-words whitespace-pre-wrap">Not sent: {text}</p>
-						{/if}
+						<!-- The composer is gone with the thread: keep half-typed messages copyable. -->
+						{#each unsent as [to, t] (to)}
+							<p class="text-sm break-words whitespace-pre-wrap">Not sent to @{to}: {t}</p>
+						{/each}
 					</div>
 					<Button variant="outline" size="sm" href="/friends">
 						<ArrowLeft />
@@ -339,6 +348,7 @@
 			{/if}
 
 			<MessageScroller.Provider autoScroll>
+				<ScrollOnSend sends={pendingSeq} />
 				<MessageScroller.Root class="min-h-0 flex-1">
 					<MessageScroller.Viewport>
 						<MessageScroller.Content
@@ -348,8 +358,17 @@
 						>
 							{@const list = thread.messages}
 							{#each list as m, i (m.id)}
-								{@const first = startsGroup(list, i)}
-								<div in:fly={enter} class={first && i > 0 ? 'pt-4' : ''}>
+								{@const day = dayLabel(m.ts, list[i - 1]?.ts, today())}
+								{@const first = !!day || startsGroup(list, i)}
+								<div in:fly={enter} class={['flex flex-col', first && i > 0 && 'pt-4']}>
+									{#if day}
+										<p
+											aria-live="off"
+											class="self-center pb-3 text-xs font-medium text-muted-foreground"
+										>
+											{day}
+										</p>
+									{/if}
 									<MessageScroller.Item messageId={m.id}>
 										<Message.Root align={m.mine ? 'end' : 'start'}>
 											<Message.Content class="gap-1">
@@ -435,10 +454,11 @@
 
 			<form
 				onsubmit={send}
+				data-composer
 				class={['flex items-center gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
 			>
 				<Input
-					bind:value={text}
+					bind:value={() => text, (v) => drafts.set(data.username, v)}
 					placeholder="Message @{thread.friend.username}"
 					aria-label="Message"
 					autocomplete="off"

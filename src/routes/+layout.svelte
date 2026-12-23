@@ -33,6 +33,11 @@
 			? data.banner
 			: null
 	);
+	// In flow above the page: full-height pages subtract it, so their composer stays on screen.
+	let bannerH = $state(0);
+	$effect(() => {
+		document.documentElement.style.setProperty('--banner-h', `${banner ? bannerH : 0}px`);
+	});
 	function dismiss() {
 		if (!banner) return;
 		const text = banner.text; // read first: setting `dismissed` makes `banner` null
@@ -171,6 +176,7 @@
 	{/if}
 	{#if banner}
 		<div
+			bind:offsetHeight={bannerH}
 			role="status"
 			class={[
 				'flex items-center gap-2 px-4 py-1.5 text-sm max-md:[view-transition-name:site-banner]',

@@ -3,7 +3,7 @@
 	"short_name": "Burble",
 	"description": "Private chat rooms, browser to browser. Friends and direct messages.",
 	"id": "/",
-	"start_url": "/?source=twa",
+	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",
 	"theme_color": "#ffffff",

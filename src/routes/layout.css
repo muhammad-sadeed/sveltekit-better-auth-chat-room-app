@@ -222,3 +222,8 @@ html.overlay body {
 		bottom: calc(var(--tst-pad) + var(--nav-h) + 1px + env(safe-area-inset-bottom, 0px));
 	}
 }
+
+/* Rooms and DMs: toasts sit above the message box instead of covering it. */
+body:has([data-composer]) .tst-viewport[data-position^='bottom'] .tst-slot {
+	bottom: calc(var(--tst-pad) + 4rem + 1px + env(safe-area-inset-bottom, 0px));
+}
