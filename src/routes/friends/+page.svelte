@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/errors.ts';
+	import { badge } from '#lib/chat/dm.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
 	import { ArrowLeft, Check, Flag, MessageSquare, UserMinus, UserPlus, X } from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
@@ -225,7 +226,7 @@
 								class="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground tabular-nums"
 								title="{p.unread} unread"
 							>
-								{p.unread}
+								{badge(p.unread)}
 								<span class="sr-only">unread messages</span>
 							</span>
 						{/if}

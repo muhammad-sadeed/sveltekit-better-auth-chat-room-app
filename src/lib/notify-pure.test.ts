@@ -42,6 +42,9 @@ describe('diffFriends', () => {
 		expect(diffFriends(old, cur, { ...ctx, visible: false })).toEqual([]);
 		expect(diffFriends(old, snap([e('a', msg(2, true))]), ctx)).toEqual([]);
 		expect(diffFriends(cur, cur, ctx)).toEqual([]);
+		// Sent and deleted between two looks.
+		const gone = snap([e('a', { ...msg(2), deleted: true })]);
+		expect(diffFriends(old, gone, ctx)).toEqual([]);
 	});
 });
 

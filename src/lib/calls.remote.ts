@@ -1,5 +1,6 @@
 import { command, query, getRequestEvent } from '$app/server';
 import { error } from '@sveltejs/kit';
+import type { Collection } from 'mongodb';
 import { z } from 'zod';
 import { BETTER_AUTH_SECRET } from '$app/env/private';
 import { rateLimit } from '#lib/server/ratelimit.ts';
@@ -9,9 +10,12 @@ import { callCode, CALL_MAX_MS, CALL_TICKET_MS, ENDED_MS, RING_MS } from '#lib/s
 import { calls, friendOf, namesOf, pairKey, profiles } from '#lib/server/social.ts';
 import { username } from '#lib/server/social-pure.ts';
 import { topicOf } from '#lib/server/inbox-db.ts';
+import { deliver, inBackground } from '#lib/server/push.ts';
 
 // 1:1 voice calls between friends. The server only rings and hands out keys/tickets; audio goes
 // peer to peer (trystero) in a room whose code only the two friends can get.
+
+type User = { id: string; name: string };
 
 function requireUser() {
 	const { locals } = getRequestEvent();
@@ -31,6 +35,7 @@ const inboxOf = (id: string) => topicOf(id).catch(() => null);
 
 /** Not ended and not expired (TTL deletes lag). */
 const live = () => ({ ended: { $exists: false }, expiresAt: { $gt: new Date() } });
+const unanswered = { acceptedAt: { $exists: false } };
 const later = (ms: number) => new Date(Date.now() + ms);
 
 function isDuplicate(e: unknown) {
@@ -39,11 +44,71 @@ function isDuplicate(e: unknown) {
 
 /** Answers the friend's live, unanswered ring to me. True if there was one. */
 async function answer(pair: string, me: string) {
-	const res = await calls.updateOne(
-		{ _id: pair, to: me, acceptedAt: { $exists: false }, ...live() },
+	const doc = await calls.findOneAndUpdate(
+		{ _id: pair, to: me, ...unanswered, ...live() },
 		{ $set: { acceptedAt: new Date(), expiresAt: later(CALL_MAX_MS) } }
 	);
-	return res.modifiedCount > 0;
+	if (doc) notifyOver(doc, 'callover'); // my other devices stop showing the ring
+	return !!doc;
+}
+
+/** Ends a live call for both sides: hang up, cancel or decline. In one step, so an answer can't slip in. */
+async function end(filter: { _id: string } & Partial<typeof unanswered>, me: User) {
+	const declined = { $and: [{ $eq: ['$to', me.id] }, { $not: ['$acceptedAt'] }] };
+	const doc = await calls.findOneAndUpdate({ ...filter, ...live() }, [
+		{
+			$set: {
+				ended: { $cond: [declined, 'declined', 'ended'] },
+				// Kept briefly (not deleted) so the caller's poll can say "Declined" rather than "No answer".
+				expiresAt: later(ENDED_MS)
+			}
+		}
+	]);
+	if (doc && !doc.acceptedAt) notifyOver(doc, doc.to === me.id ? 'callover' : 'missed', me.name);
+	return !!doc;
+}
+
+type Call = typeof calls extends Collection<infer T> ? T : never;
+
+/**
+ * Notifications for a ring that's over: "Missed call", or (answered, declined) the browsers that show
+ * the ring take it down. While the ring is still being sent (no `rung`), ring() does this after it, so
+ * that the ring can't arrive last and stay.
+ */
+function notifyOver(call: Call, kind: 'missed' | 'callover', callerName = '') {
+	const { from, to, startedAt, rung } = call;
+	if (!rung) return;
+	const only = kind === 'callover' ? rung : undefined;
+	inBackground(() =>
+		deliver(to, kind, { id: from, name: callerName }, { at: startedAt.getTime() + 1, only })
+	);
+}
+
+/** Notifies the callee's browsers of a new ring, then of how it went if nobody else does. */
+function ring(call: Call, callerName: string) {
+	const { _id, nonce, from, to, startedAt } = call;
+	const until = startedAt.getTime() + RING_MS - 1000; // before the TTL can delete the call
+	inBackground(async () => {
+		const at = startedAt.getTime();
+		const rung = await deliver(to, 'call', { id: from, name: callerName }, { at });
+		if (!rung) return; // nobody to tell: don't keep the function waiting
+		const over = (kind: 'missed' | 'callover') => notifyOver({ ...call, rung }, kind, callerName);
+		const now = await calls.findOneAndUpdate(
+			{ _id, nonce },
+			{ $set: { rung } },
+			{ returnDocument: 'after' }
+		);
+		if (now?.ended === 'ended' && !now.acceptedAt) return over('missed');
+		if (!now || now.ended || now.acceptedAt) return over('callover');
+		await new Promise((r) => setTimeout(r, until - Date.now()));
+		// Runs out here, so it can't be answered after "Missed call".
+		const { modifiedCount } = await calls.updateOne(
+			{ _id, nonce, ...unanswered, ended: { $exists: false } },
+			{ $set: { expiresAt: new Date() } }
+		);
+		if (modifiedCount) over('missed');
+		else if (!(await calls.findOne({ _id, nonce }))) over('callover'); // e.g. unfriended meanwhile
+	});
 }
 
 /**
@@ -58,8 +123,16 @@ export const startCall = command(username, async (name) => {
 	const done = async (joined: boolean) => ({ joined, inbox: await theirs });
 	if (await answer(pair, user.id)) return done(true);
 	// One outgoing ring at a time (answered calls elsewhere are left alone).
-	await calls.deleteMany({ from: user.id, _id: { $ne: pair }, acceptedAt: { $exists: false } });
+	const rings = calls.find({ from: user.id, _id: { $ne: pair }, ...unanswered, ...live() });
+	for (const { _id } of await rings.toArray()) await end({ _id, ...unanswered }, user);
 	const now = new Date();
+	const fresh = {
+		from: user.id,
+		to: other,
+		startedAt: now,
+		nonce: crypto.randomUUID(),
+		expiresAt: later(RING_MS)
+	};
 	try {
 		// Takes the slot only if it's free: no doc, an expired/ended one, or my own unanswered ring.
 		// Otherwise the filter misses and the upsert's insert hits the duplicate _id.
@@ -69,21 +142,13 @@ export const startCall = command(username, async (name) => {
 				$or: [
 					{ expiresAt: { $lte: now } },
 					{ ended: { $exists: true } },
-					{ from: user.id, acceptedAt: { $exists: false } }
+					{ from: user.id, ...unanswered }
 				]
 			},
-			{
-				$set: {
-					from: user.id,
-					to: other,
-					startedAt: now,
-					nonce: crypto.randomUUID(),
-					expiresAt: later(RING_MS)
-				},
-				$unset: { acceptedAt: '', ended: '' }
-			},
+			{ $set: fresh, $unset: { acceptedAt: '', ended: '', rung: '' } },
 			{ upsert: true }
 		);
+		ring({ _id: pair, ...fresh }, user.name);
 		return done(false);
 	} catch (e) {
 		if (!isDuplicate(e)) throw e;
@@ -110,15 +175,7 @@ export const endCall = command(username, async (name) => {
 	await rateLimit(`callact:${user.id}`, 60, 600);
 	const other = await friendOf(user.id, name);
 	if (!other) return null;
-	const pair = pairKey(user.id, other);
-	const doc = await calls.findOne({ _id: pair, ...live() });
-	if (!doc) return null;
-	// Kept briefly (not deleted) so the caller's poll can say "Declined" rather than "No answer".
-	const declined = doc.to === user.id && !doc.acceptedAt;
-	await calls.updateOne(
-		{ _id: pair, nonce: doc.nonce, ended: { $exists: false } },
-		{ $set: { ended: declined ? 'declined' : 'ended', expiresAt: later(ENDED_MS) } }
-	);
+	if (!(await end({ _id: pairKey(user.id, other) }, user))) return null;
 	return { inbox: await inboxOf(other) };
 });
 

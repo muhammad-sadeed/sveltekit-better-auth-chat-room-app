@@ -23,14 +23,8 @@
 		X
 	} from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
-	import {
-		IMAGE_TYPES,
-		REACTIONS,
-		mentionAt,
-		mentions,
-		typingLabel,
-		type Reaction
-	} from '#lib/chat/protocol.ts';
+	import { IMAGE_TYPES, mentionAt, mentions, typingLabel } from '#lib/chat/protocol.ts';
+	import { fitWidth } from '#lib/chat/image.ts';
 	import PersonMenu from '#lib/components/person-menu.svelte';
 	import PeopleList from '#lib/components/people-list.svelte';
 	import { peopleHere, voiceByName } from '#lib/chat/people.ts';
@@ -46,7 +40,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ComposerInput from '#lib/components/composer-input.svelte';
 	import MessageText from '#lib/components/message-text.svelte';
+	import MessageAction from '#lib/components/message-action.svelte';
 	import MessageMenu from '#lib/components/message-menu.svelte';
+	import PhotoViewer from '#lib/components/photo-viewer.svelte';
+	import ReactionChips from '#lib/components/reaction-chips.svelte';
 	import { longpress } from '#lib/longpress.ts';
 	import { composerHeight } from '#lib/composer-height.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
@@ -174,9 +171,6 @@
 		dragging = false;
 		if (room && e.dataTransfer?.files.length) sendFiles(e.dataTransfer.files);
 	}
-
-	/** Fits an image inside 320×320 (at least 64 wide) keeping its shape, so the layout doesn't jump. */
-	const fit = (w: number, h: number) => Math.round(Math.max(64, Math.min(320, w, (320 * w) / h)));
 
 	onMount(() => {
 		let closed = false;
@@ -427,9 +421,6 @@
 	let personMenu: PersonMenu | undefined = $state();
 	const addReaction = (m: ChatMessage, button: HTMLElement) =>
 		picker?.open(button, (emoji) => room?.react(m.key, emoji));
-	/** "You, Ali" for a chip's tooltip. */
-	const who = (ids: string[]) =>
-		ids.map((id) => (id ? (room?.peers[id]?.name ?? 'Someone') : 'You')).join(', ');
 
 	// Me (if in voice) plus verified people in voice. My other tab shows only while this one is out.
 	const voiceList = $derived([
@@ -476,11 +467,6 @@
 	}
 
 	const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-
-	/** The small buttons beside a message: shown on hover or focus. On touch they're only for
-	keyboards and screen readers (press and hold opens the menu instead). */
-	const action =
-		'flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:[&:not(:focus-visible)]:sr-only';
 
 	let menu: MessageMenu | undefined = $state();
 	/** Takes a getter: reading the message here would re-attach, and cancel a press, on every change. */
@@ -540,8 +526,6 @@ names (hearsay, that person may never have been here). -->
 {#if !overlay}
 	<ChatBackdrop class="absolute inset-0 -z-10" />
 {/if}
-
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (viewer = null)} />
 
 <div
 	class={[
@@ -836,7 +820,7 @@ names (hearsay, that person may never have been here). -->
 																'relative max-w-full overflow-hidden rounded-2xl bg-muted transition-opacity focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]',
 																marked && 'border-2 border-emerald-500'
 															]}
-															style:width="{fit(m.image.w, m.image.h)}px"
+															style:width="{fitWidth(m.image.w, m.image.h)}px"
 															style:aspect-ratio="{m.image.w} / {m.image.h}"
 															aria-label="Open image{m.mine ? '' : ` from ${m.name}`}"
 														>
@@ -872,62 +856,33 @@ names (hearsay, that person may never have been here). -->
 														</Bubble.Root>
 													{/if}
 													{#if !m.pending}
-														<button
-															type="button"
+														<MessageAction
 															onclick={() => reply(m)}
-															class={action}
 															aria-label="Reply to {m.mine
 																? 'your message'
 																: `message from ${m.name}`}"
-															aria-live="off"
 															title="Reply"
 														>
 															<Reply class="size-4" />
-														</button>
-														<button
-															type="button"
+														</MessageAction>
+														<MessageAction
 															onclick={(e) => addReaction(m, e.currentTarget)}
-															class={action}
 															aria-label="Add reaction to {m.mine
 																? 'your message'
 																: `message from ${m.name}`}"
-															aria-live="off"
 															aria-haspopup="true"
 															title="Add reaction"
 														>
 															<SmilePlus class="size-4" />
-														</button>
+														</MessageAction>
 													{/if}
 												</div>
 												{#if m.reactions}
-													<!-- data-slot: Message.Content right-aligns it under my messages. -->
-													<!-- aria-live off: don't read chips out as new log entries. -->
-													<div
-														data-slot="reactions"
-														class="flex max-w-full flex-wrap gap-1"
-														aria-live="off"
-													>
-														{#each REACTIONS as emoji (emoji)}
-															{@const ids = m.reactions[emoji]}
-															{#if ids}
-																{@const mine = ids.includes('')}
-																{@const label = `${emoji} reaction, ${ids.length}: ${who(ids)}`}
-																<button
-																	type="button"
-																	onclick={() => room?.react(m.key, emoji as Reaction)}
-																	class={[
-																		'flex h-6 animate-in items-center gap-1 rounded-full border px-2 text-xs tabular-nums duration-200 zoom-in-50 focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none motion-reduce:animate-none',
-																		mine ? 'border-primary/60 bg-primary/10 font-medium' : 'bg-card'
-																	]}
-																	aria-pressed={mine}
-																	aria-label={label}
-																	title={label}
-																>
-																	<span>{emoji}</span>{ids.length}
-																</button>
-															{/if}
-														{/each}
-													</div>
+													<ReactionChips
+														reactions={m.reactions}
+														name={(id) => room?.peers[id]?.name ?? 'Someone'}
+														onreact={(emoji) => room?.react(m.key, emoji)}
+													/>
 												{/if}
 											</Message.Content>
 										</Message.Root>
@@ -1133,15 +1088,4 @@ names (hearsay, that person may never have been here). -->
 <PersonMenu bind:this={personMenu} />
 <PeopleList bind:this={peopleList} {people} voices={micByName} />
 
-{#if viewer}
-	<!-- Full-size image viewer: click anywhere or press Escape to close. -->
-	<button
-		type="button"
-		class="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-4"
-		onclick={() => (viewer = null)}
-		aria-label="Close image"
-		transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}
-	>
-		<img src={viewer} alt="" class="max-h-full max-w-full rounded-lg object-contain" />
-	</button>
-{/if}
+<PhotoViewer bind:src={viewer} />

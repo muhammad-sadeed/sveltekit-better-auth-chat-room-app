@@ -7,6 +7,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import { call } from '#lib/chat/call.svelte.ts';
+	import { forgetPush } from '#lib/push.svelte.ts';
 	import { signOut } from '#lib/auth.remote.ts';
 	import { setUsername } from '#lib/social.remote.ts';
 </script>
@@ -60,6 +61,7 @@
 					{...signOut.enhance(async ({ submit }) => {
 						// .updates() with nothing: no refresh of this page's queries (they 401 once signed out and flashed the error page)
 						await call.hangup(); // end any call while still signed in
+						void forgetPush().catch(() => {}); // the server drops this browser's subscription with the session
 						await submit().updates();
 					})}
 				>

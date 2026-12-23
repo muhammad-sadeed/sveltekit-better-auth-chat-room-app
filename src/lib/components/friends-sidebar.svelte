@@ -4,6 +4,7 @@
 	import Logo from '#lib/components/logo.svelte';
 	import Avatar from '#lib/components/avatar.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { badge } from '#lib/chat/dm.ts';
 	import { friends } from '#lib/social.remote.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -156,7 +157,7 @@
 								<span
 									class="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none font-medium text-primary-foreground tabular-nums"
 								>
-									{unread}
+									{badge(unread)}
 								</span>
 								<span class="sr-only">{unread} unread</span>
 							{/if}

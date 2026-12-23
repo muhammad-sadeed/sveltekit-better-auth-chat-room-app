@@ -19,6 +19,7 @@
 	import { myProfile, uploadAvatar, removeAvatar, changeUsername } from '#lib/profile.remote.ts';
 	import { getUser } from '#lib/auth.remote.ts';
 	import { play, setSoundsOn, soundsOn } from '#lib/sounds.ts';
+	import { push, turnOffPush, turnOnPush } from '#lib/push.svelte.ts';
 
 	const SIZE = 256;
 	// Read after hydration: the server can't know this browser's choice.
@@ -28,6 +29,31 @@
 	function toggleSounds(on: boolean) {
 		setSoundsOn(on);
 		if (on) play('message'); // preview
+	}
+	const PUSH_TEXT = {
+		on: 'Messages, calls and friend requests, also when Burble is closed',
+		off: 'Messages, calls and friend requests, also when Burble is closed',
+		blocked:
+			"Blocked by your browser. Allow notifications for this site in the browser's site settings, then turn them on here",
+		desktop: 'Not available in the desktop app yet',
+		install: 'Add Burble to your Home Screen first: tap Share, then Add to Home Screen',
+		unsupported: "This browser doesn't support notifications"
+	};
+	let pushBusy = $state(false);
+	let pushFailed = $state(false);
+	async function togglePush(e: Event & { currentTarget: HTMLInputElement }) {
+		const input = e.currentTarget;
+		pushBusy = true;
+		pushFailed = false;
+		try {
+			await (input.checked ? turnOnPush() : turnOffPush());
+		} catch {
+			pushFailed = true;
+			toast.error("Couldn't turn on notifications");
+		} finally {
+			pushBusy = false;
+			input.checked = push.state === 'on'; // the prompt may have been dismissed
+		}
 	}
 	let fileInput: HTMLInputElement | undefined = $state();
 	let uploadForm: HTMLFormElement | undefined = $state();
@@ -101,6 +127,26 @@
 		}
 	}
 </script>
+
+{#snippet toggle(
+	id: string,
+	label: string,
+	checked: boolean,
+	onchange: (e: Event & { currentTarget: HTMLInputElement }) => void,
+	disabled = false
+)}
+	<input
+		{id}
+		type="checkbox"
+		role="switch"
+		aria-label={label}
+		aria-describedby="{id}-description"
+		{checked}
+		{disabled}
+		{onchange}
+		class="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-input transition-colors outline-none before:absolute before:top-0.5 before:left-0.5 before:size-5 before:rounded-full before:bg-background before:shadow-sm before:transition-transform checked:bg-primary checked:before:translate-x-5 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-50"
+	/>
+{/snippet}
 
 <svelte:head><title>Settings · Burble</title></svelte:head>
 
@@ -270,19 +316,35 @@
 
 		<Card.Root>
 			<Card.Header class="flex items-center justify-between gap-4">
+				<label for="notifications" class="flex flex-1 cursor-pointer flex-col gap-2">
+					<Card.Title>Notifications</Card.Title>
+					<Card.Description>
+						<span id="notifications-description">
+							{pushFailed
+								? "Couldn't turn on notifications. Reload the page and try again"
+								: PUSH_TEXT[push.state]}
+						</span>
+					</Card.Description>
+				</label>
+				{@render toggle(
+					'notifications',
+					'Notifications',
+					push.state === 'on',
+					togglePush,
+					pushBusy || (push.state !== 'on' && push.state !== 'off')
+				)}
+			</Card.Header>
+		</Card.Root>
+
+		<Card.Root>
+			<Card.Header class="flex items-center justify-between gap-4">
 				<label for="sounds" class="flex flex-1 cursor-pointer flex-col gap-2">
 					<Card.Title>Sounds</Card.Title>
-					<Card.Description>Messages and calls</Card.Description>
+					<Card.Description
+						><span id="sounds-description">Messages and calls</span></Card.Description
+					>
 				</label>
-				<input
-					id="sounds"
-					type="checkbox"
-					role="switch"
-					aria-label="Sounds"
-					checked={sounds}
-					onchange={(e) => toggleSounds(e.currentTarget.checked)}
-					class="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-input transition-colors outline-none before:absolute before:top-0.5 before:left-0.5 before:size-5 before:rounded-full before:bg-background before:shadow-sm before:transition-transform checked:bg-primary checked:before:translate-x-5 focus-visible:ring-[3px] focus-visible:ring-ring/50"
-				/>
+				{@render toggle('sounds', 'Sounds', sounds, (e) => toggleSounds(e.currentTarget.checked))}
 			</Card.Header>
 		</Card.Root>
 

@@ -31,10 +31,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/routes/room/[code]/+page.server.ts` — checks room exists (and marks it in use, `touchRoom`), returns HMAC room key, ICE servers (TURN creds if `TURN_URL`/`TURN_SECRET` set) and the ticket public key
 - `src/lib/chat/protocol.ts` — pure wire-protocol helpers (sanitizing, merge/dedupe, ticket verify); tested in `protocol.test.ts`
 - `src/lib/server/tickets.ts` — Ed25519 ticket signer, key derived from `BETTER_AUTH_SECRET`
-- `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 20 per pair)
+- `src/lib/social.remote.ts` + `src/lib/server/social.ts` — usernames, friends, DMs (server-stored, last 1000 per pair, photos in `dmPhotos`)
 - `src/lib/calls.remote.ts` + `src/lib/chat/call.svelte.ts` (singleton) + `src/lib/server/{call-code,ice}.ts` — 1:1 friend voice calls (ringing in Mongo `calls`, audio over trystero)
 - `src/lib/server/email.ts` (Resend over fetch; dev without `RESEND_API_KEY` logs the code), `pending-verify.ts` (binds a code to the signing-up browser)
 - `src/lib/chat/inbox.svelte.ts` + `inbox-pure.ts` + `src/lib/server/inbox{,-db}.ts` — content-free "pokes" over Nostr relays telling a user's tabs to refetch (calls, DMs, Seen)
+- `src/service-worker.ts` + `src/lib/push.svelte.ts` + `src/lib/server/push{,-pure}.ts` + `src/routes/api/push` — Web Push (DMs, calls, friend requests) and the offline page
 - `src/lib/sounds.ts` — `play(name)`, `ring(kind)` (returns stop), on/off setting; `src/lib/chat/speaking.ts` — who is talking
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
@@ -68,6 +69,30 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-23 — notifications when Burble is closed (Claude, via 1 agent)
+
+- **Web Push** for DMs, calls, missed calls, friend requests/acceptances. Switch in Settings, one-time offer on home per account. VAPID keys derive from `BETTER_AUTH_SECRET` (rotating it makes browsers subscribe again). `pushSubs` `{_id: sha256(endpoint), userId, sid, …}`, max 10 per user, known push hosts only. `push(to, kind, from, text?)` runs after the response (`waitUntil`), never throws, logs no endpoints or text.
+- **Opt-in is per account and browser** (`burble:push` = `on:<userId>`): every page asks `GET /api/push` who is signed in and drops the browser's subscription if it's someone else or nobody. Each push checks that the session still exists and hasn't expired.
+- **Worker caches nothing. Never enable navigation preload**: navigations the worker leaves alone (`/api/*`, `?overlay`) would be requested twice and use up one-time links (Google code, handoff token).
+- **Every push must show something**: WebKit ends the subscription otherwise, even with the app in front. Nothing to say → silent notification under tag `quiet`, closed at once.
+- **Order**: payloads carry `at`; the worker drops older news. A ring's end is sent only once `calls.rung` is set, else `ring()` sends it. `endCall` is one atomic update, so an answered call is never "Missed call".
+- Friend request pushes: once a day per person, titled with `@username`. Deleting an unread DM corrects the notification (`pushDeleted`, called from `eraseMessage`).
+- Tab title and app badge show the unread count.
+- Root layout calls `refreshPush` untracked: it reads `page.url`, and otherwise asked `/api/push` on every navigation (60 per 10 min, then 429).
+- Verified: review (10 findings, fixed) + E2E on memory DB with recorded pushes, dev and Node 24 production build. Not verified: real push services, iPhone/Safari, Firefox, Android.
+- Known: notifications stop when the session expires; an unanswered ring keeps a function alive ~44 s; a device clock running well ahead drops rings (the missed call still comes); not in the desktop app.
+
+### 2026-12-23 — DMs: history, replies, reactions, delete, photos (Claude, via 1 agent)
+
+- Keeps the last 1000 messages per pair. `dmThread` returns the newest 40, `dmOlder` earlier pages; `joinThread` in `chat/dm.ts` joins them. `changed` carries the last hour's reactions/deletions on older messages; if it was cut (`changedFrom`) and the tab may have missed some, it starts over. Times in it are the server's. Limits live in `chat/dm.ts`.
+- `dms` docs may have `re`, `photo {id,w,h}`, `reactions`, `deleted`, `changedAt`; old docs have none. Show text through `dmText()`, delete through `eraseMessage()` (keeps the place, removes content and photo). Deleted messages don't count as unread.
+- Photos: `dmPhotos` (stills ≤500 KB, GIFs ≤2 MB), stored in one transaction with the message (`storeDm`; needs a replica set, and `readPreference: 'primary'`). Kept: newest 30 per pair and 30 MB per sender; 50 uploads a day. `photo.id` missing = no longer available. All photos together ≤200 MB (`ALL_PHOTO_BYTES`): past it, or if the size can't be read, photos are refused and text still works. It doesn't clear itself.
+- `/api/dm-photo/<id>` only for the two people while they're friends. Anything that deletes `dms` by `conv` must delete `dmPhotos` too. Reported photos: one copy in `reportPhotos`, admins only, 90 days.
+- In `sendDm`, nothing after `storeDm` may throw except the unfriended check: the sender would send it again. Unfriending and account deletion delete the friendship first, then the messages. 2000 messages a day per account.
+- Scroller: rows need `data-message-id` on the direct children of `Content` or the position isn't held when rows load above; the "older" row sits outside `Content`. Jumps in DMs are instant.
+- No typing indicator: pokes don't say who sent them, and it would add load on the public relays calls depend on.
+- Verified: review (7 findings, fixed) + E2E on memory DB. Not verified: Atlas transactions, Safari/real phones, Electron, screen readers. Known: stored text has no site-wide limit.
 
 ### 2026-12-23 — polish 2: links, multi-line, long press, invites, who's here, rejoin (Claude, via 2 agents)
 

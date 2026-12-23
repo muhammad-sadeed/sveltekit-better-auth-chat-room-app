@@ -1,30 +1,42 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/errors.ts';
 	import SsrBoundary from '#lib/components/ssr-boundary.svelte';
-	import { onMount } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
-	import { fly } from 'svelte/transition';
+	import { onMount, tick } from 'svelte';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { fade, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { toast } from '@yusufceng1z/ding-svelte';
 	import {
 		ArrowLeft,
+		ImageOff,
+		ImagePlus,
 		MessagesSquare,
 		Flag,
 		Maximize2,
 		PictureInPicture2,
+		Reply,
 		SendHorizontal,
+		SmilePlus,
+		Trash2,
 		UserX,
 		Phone,
-		PhoneOff
+		PhoneOff,
+		X
 	} from '@lucide/svelte';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ComposerInput from '#lib/components/composer-input.svelte';
 	import MessageText from '#lib/components/message-text.svelte';
+	import MessageAction from '#lib/components/message-action.svelte';
 	import MessageMenu from '#lib/components/message-menu.svelte';
+	import MessageQuote from '#lib/components/message-quote.svelte';
+	import PhotoViewer from '#lib/components/photo-viewer.svelte';
+	import ReactionChips from '#lib/components/reaction-chips.svelte';
+	import ReactionPicker from '#lib/components/reaction-picker.svelte';
 	import { longpress } from '#lib/longpress.ts';
 	import { composerHeight } from '#lib/composer-height.ts';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
@@ -33,12 +45,24 @@
 	import ReportDialog from '#lib/components/report-dialog.svelte';
 	import ChatBackdrop from '#lib/components/chat-backdrop.svelte';
 	import AlwaysOnTopToggle from '#lib/components/always-on-top-toggle.svelte';
-	import { dmThread, sendDm } from '#lib/social.remote.ts';
+	import { deleteDm, dmOlder, dmThread, reactDm, sendDm } from '#lib/social.remote.ts';
 	import { call } from '#lib/chat/call.svelte.ts';
 	import { inbox, pollEvery } from '#lib/chat/inbox.svelte.ts';
 	import { reloadOn503 } from '#lib/reload503.ts';
 	import { play } from '#lib/sounds.ts';
 	import { friendArrival } from '#lib/notify-pure.ts';
+	import {
+		DM_KEEP,
+		PHOTO_KEEP,
+		MAX_GIF,
+		MAX_STILL,
+		addOlder,
+		joinThread,
+		type DmHistory,
+		type DmMessage
+	} from '#lib/chat/dm.ts';
+	import { fitWidth, prepareImage } from '#lib/chat/image.ts';
+	import { IMAGE_TYPES, setReaction, type Reaction } from '#lib/chat/protocol.ts';
 	import { dayLabel } from '#lib/chat/day.ts';
 	import { today } from '#lib/chat/today.svelte.ts';
 	import ScrollOnSend from '#lib/components/scroll-on-send.svelte';
@@ -106,57 +130,261 @@
 	$effect(() => {
 		const messages = dmThread(data.username).current?.messages;
 		if (!messages) return;
-		const next = friendArrival(heard, data.username, messages);
+		const next = friendArrival(
+			heard,
+			data.username,
+			messages.filter((m) => !m.deleted)
+		);
 		heard = next.seen;
 		if (next.fresh) play('message');
 	});
+
+	// Older messages. A poll only brings the newest page; it's joined with what scrolling up loaded.
+	// Not state: written while rendering a fetched page. `pages` re-renders it after loadOlder.
+	let history: DmHistory | null = null;
+	let pages = $state(0);
+	let loadingOlder = $state(false);
+	let olderFailed = $state('');
+	function join(thread: Awaited<ReturnType<typeof dmThread>>) {
+		void pages;
+		return (history = joinThread(history, thread.friend.username, thread));
+	}
+
+	async function loadOlder() {
+		const first = history?.list[0];
+		if (!history?.more || !first || loadingOlder) return;
+		const { username } = history;
+		loadingOlder = true;
+		olderFailed = '';
+		try {
+			const page = await dmOlder({ username, before: { ts: first.ts, id: first.id } });
+			history = addOlder(history, username, first.id, page);
+		} catch {
+			olderFailed = username;
+		}
+		pages++;
+		await tick();
+		await new Promise((r) => setTimeout(r, 100)); // still "loading" while screen readers see the rows
+		loadingOlder = false;
+	}
+
+	/** Loads the next page a bit before the top of the list scrolls into view. */
+	function nearTop(node: HTMLElement) {
+		if (loadingOlder) return; // attached again once that's done
+		const io = new IntersectionObserver(([e]) => e.isIntersecting && void loadOlder(), {
+			root: node.closest('[data-slot=message-scroller-viewport]'),
+			rootMargin: '600px 0px 0px'
+		});
+		io.observe(node);
+		return () => io.disconnect();
+	}
+
+	/** Brings an answered message into the list, loading pages up to it. */
+	async function loadUpTo(id: string) {
+		const username = history?.username;
+		const loaded = () => history?.list.some((m) => m.id === id);
+		while (!loaded() && history?.more && history.username === username && !olderFailed) {
+			await loadOlder();
+			await new Promise((r) => setTimeout(r, 20));
+		}
+		return history?.username === username && !!loaded();
+	}
+
+	// Replies: only the id is sent; the quote is looked up here (or in what the server sent along).
+	let replyTo: { username: string; id: string } | undefined = $state.raw();
+	const find = (h: DmHistory, id?: string) => {
+		const m = id ? (h.list.find((x) => x.id === id) ?? h.quoted.get(id)) : undefined;
+		return m?.deleted ? undefined : m;
+	};
+	/** The message being answered, unless it was deleted meanwhile or belongs to another chat. */
+	const replying = (h: DmHistory) =>
+		replyTo?.username === h.username ? find(h, replyTo.id) : undefined;
+	let composer: HTMLTextAreaElement | null = $state(null);
+	function reply(m: DmMessage) {
+		replyTo = { username: data.username, id: m.id };
+		composer?.focus();
+	}
+
+	let flash = $state('');
+	let flashTimer: ReturnType<typeof setTimeout> | undefined;
+	function highlight(id: string) {
+		clearTimeout(flashTimer);
+		flash = id;
+		flashTimer = setTimeout(() => (flash = ''), 1600);
+	}
+
+	/** Shows it right away; the server's refreshed thread replaces the placeholder when it lands. */
+	async function deliver(
+		to: string,
+		body: { text: string } | { photo: { file: File; w: number; h: number } },
+		re?: string,
+		url?: string
+	) {
+		sending++;
+		const optimistic: DmMessage = {
+			id: `pending-${++pendingSeq}`,
+			mine: true,
+			ts: Date.now(),
+			text: 'text' in body ? body.text : 'Photo',
+			re,
+			...('photo' in body && { photo: { id: null, w: body.photo.w, h: body.photo.h, url } })
+		};
+		try {
+			const sent = await sendDm({ username: to, re, ...body }).updates(
+				dmThread(to).withOverride((cur) => ({
+					...cur,
+					messages: [...cur.messages, optimistic]
+				}))
+			);
+			if (sent.photo && url) previews.set(sent.photo, url);
+			void inbox.poke(sent.inbox, 'dm');
+		} finally {
+			sending--;
+		}
+	}
 
 	async function send(e: SubmitEvent) {
 		e.preventDefault();
 		const to = data.username;
 		const t = text.trim();
 		if (!t) return;
-		// Show it right away; the server's refreshed thread replaces the placeholder when it lands.
+		const target = replyTo?.username === to ? replyTo : undefined;
 		drafts.set(to, '');
-		sending++;
-		const optimistic = { id: `pending-${++pendingSeq}`, mine: true, text: t, ts: Date.now() };
+		replyTo = undefined;
 		try {
-			const sent = await sendDm({ username: to, text: t }).updates(
-				dmThread(to).withOverride((cur) => ({
-					...cur,
-					messages: [...cur.messages, optimistic]
-				}))
-			);
-			void inbox.poke(sent.inbox, 'dm');
+			await deliver(to, { text: t }, target?.id);
 		} catch (err) {
-			if (!drafts.get(to)) drafts.set(to, t); // give the text back so it isn't lost
+			// Give the text back so it isn't lost.
+			if (!drafts.get(to)) {
+				drafts.set(to, t);
+				replyTo ??= target;
+			}
 			toast.error(errorMessage(err, "Couldn't send that message"));
-		} finally {
-			sending--;
 		}
 	}
 
+	// Photos: picked, pasted or dropped. Re-encoded here, stored by the server.
+	let fileInput: HTMLInputElement | undefined = $state();
+	let dragging = $state(false);
+	let viewer: string | null = $state(null);
+	/** Photo id → my own copy, so a photo I just sent isn't downloaded again. */
+	const previews = new SvelteMap<string, string>();
+	/** Messages whose photo didn't load; a tap tries again. */
+	const broken = new SvelteSet<string>();
+	const srcOf = (p: NonNullable<DmMessage['photo']>) =>
+		p.url ?? (p.id ? (previews.get(p.id) ?? `/api/dm-photo/${p.id}`) : null);
+
+	async function sendFiles(files: Iterable<File>) {
+		const images = [...files].filter((f) => f.type.startsWith('image/'));
+		if (!images.length) return;
+		const to = data.username;
+		// Taken once for the batch, so a reply picked during an upload is left alone.
+		const target = replyTo?.username === to ? replyTo : undefined;
+		replyTo = undefined;
+		for (const [i, image] of images.entries()) {
+			let url: string | undefined;
+			try {
+				const { bytes, type, w, h } = await prepareImage(image, { still: MAX_STILL, gif: MAX_GIF });
+				const file = new File([bytes as BlobPart], 'photo', { type });
+				url = URL.createObjectURL(file);
+				await deliver(to, { photo: { file, w, h } }, i ? undefined : target?.id, url);
+			} catch (err) {
+				if (url) URL.revokeObjectURL(url);
+				if (!i) replyTo ??= target;
+				const fallback = err instanceof Error && !url ? err.message : "Couldn't send that photo";
+				toast.error(errorMessage(err, fallback));
+			}
+		}
+	}
+
+	function onPaste(e: ClipboardEvent) {
+		const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+		if (!files.length) return;
+		e.preventDefault();
+		void sendFiles(files);
+	}
+
+	onMount(() => () => {
+		clearTimeout(flashTimer);
+		for (const url of previews.values()) URL.revokeObjectURL(url);
+	});
+
+	async function react(m: DmMessage, emoji: Reaction, on = !m.reactions?.[emoji]?.includes('')) {
+		const username = data.username;
+		try {
+			const { inbox: theirs } = await reactDm({ username, id: m.id, emoji, on }).updates(
+				dmThread(username).withOverride((cur) => ({
+					...cur,
+					messages: cur.messages.map((x) =>
+						x.id === m.id ? { ...x, reactions: setReaction(x.reactions, '', emoji, on) } : x
+					)
+				}))
+			);
+			void inbox.poke(theirs, 'dm');
+		} catch (err) {
+			toast.error(errorMessage(err, "Couldn't react to that message"));
+		}
+	}
+
+	async function remove(m: DmMessage) {
+		const username = data.username;
+		try {
+			const { inbox: theirs } = await deleteDm({ username, id: m.id }).updates(
+				dmThread(username).withOverride((cur) => ({
+					...cur,
+					messages: cur.messages.map((x) =>
+						x.id === m.id ? { id: x.id, mine: true, ts: x.ts, text: '', deleted: true } : x
+					)
+				}))
+			);
+			void inbox.poke(theirs, 'dm');
+		} catch (err) {
+			toast.error(errorMessage(err, "Couldn't delete that message"));
+		}
+	}
+
+	let picker: ReactionPicker | undefined = $state();
 	let menu: MessageMenu | undefined = $state();
+	const flag = (m: DmMessage) =>
+		report?.show({ kind: 'message', messageId: m.id, username: data.username });
+	/** The confirm step: a one-item menu where the message is, not a dialog. */
+	const askRemove = (node: HTMLElement, m: DmMessage, focus = false) =>
+		menu?.open(node, {
+			items: [
+				{ label: 'Delete for both', icon: Trash2, run: () => void remove(m) },
+				{ label: 'Keep', icon: X, run: () => {} }
+			],
+			focus
+		});
 	/** Takes a getter: reading the message here would re-attach, and cancel a press, on every poll. */
-	function openMenu(get: () => { id: string; mine: boolean; text: string }) {
+	function openMenu(get: () => DmMessage) {
 		return longpress((node) => {
 			const m = get();
-			const username = data.username;
 			if (m.id.startsWith('pending-')) return;
-			const flag = () => report?.show({ kind: 'message', messageId: m.id, username });
 			menu?.open(node, {
-				copy: m.text,
-				items: m.mine ? [] : [{ label: 'Report', icon: Flag, run: flag }]
+				react: (emoji) => void react(m, emoji),
+				items: [{ label: 'Reply', icon: Reply, run: () => reply(m) }],
+				copy: m.photo ? undefined : m.text,
+				more: [
+					m.mine
+						? { label: 'Delete', icon: Trash2, run: () => askRemove(node, m) }
+						: { label: 'Report', icon: Flag, run: () => flag(m) }
+				]
 			});
 		});
 	}
 
-	type Msg = { mine: boolean; ts: number };
+	type Msg = { mine: boolean; ts: number; re?: string };
 	const GROUP_MS = 2 * 60 * 1000;
 	/** Consecutive messages from the same sender within 2 minutes share one header. */
 	function startsGroup(list: Msg[], i: number) {
 		const prev = list[i - 1];
-		return !prev || prev.mine !== list[i].mine || list[i].ts - prev.ts > GROUP_MS;
+		return (
+			!prev ||
+			!!list[i].re || // a reply always says who wrote it
+			prev.mine !== list[i].mine ||
+			list[i].ts - prev.ts > GROUP_MS
+		);
 	}
 
 	const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -194,6 +422,20 @@
 >
 	<section
 		aria-label="Direct messages"
+		ondragover={(e) => {
+			if (!composer || !e.dataTransfer?.types.includes('Files')) return;
+			e.preventDefault();
+			dragging = true;
+		}}
+		ondragleave={(e) => {
+			if (!e.currentTarget.contains(e.relatedTarget as Node)) dragging = false;
+		}}
+		ondrop={(e) => {
+			if (!dragging) return;
+			e.preventDefault();
+			dragging = false;
+			void sendFiles(e.dataTransfer?.files ?? []);
+		}}
 		class={[
 			'relative flex min-h-0 flex-1 animate-in flex-col overflow-hidden border-border duration-300 fade-in motion-reduce:animate-none',
 			overlay
@@ -247,6 +489,8 @@
 			{/snippet}
 
 			{@const thread = await dmThread(data.username)}
+			{@const view = join(thread)}
+			{@const answering = replying(view)}
 
 			{#if overlay}
 				<!-- Frameless window: this bar is the drag handle. -->
@@ -366,137 +610,342 @@
 				</div>
 			{/if}
 
-			<MessageScroller.Provider autoScroll>
-				<ScrollOnSend sends={pendingSeq} />
-				<MessageScroller.Root class="min-h-0 flex-1">
-					<MessageScroller.Viewport>
-						<MessageScroller.Content
-							class={['gap-1', overlay ? 'px-3 py-2' : 'px-4 py-6']}
-							role="log"
-							aria-live="polite"
-						>
-							{@const list = thread.messages}
-							{#each list as m, i (m.id)}
-								{@const day = dayLabel(m.ts, list[i - 1]?.ts, today())}
-								{@const first = !!day || startsGroup(list, i)}
-								<div in:fly={enter} class={['flex flex-col', first && i > 0 && 'pt-4']}>
-									{#if day}
-										<p
-											aria-live="off"
-											class="self-center pb-3 text-xs font-medium text-muted-foreground"
-										>
-											{day}
-										</p>
+			<!-- Keyed: another chat opens at its newest message, wherever this one was scrolled to. -->
+			{#key view.username}
+				<MessageScroller.Provider autoScroll>
+					<ScrollOnSend sends={pendingSeq} />
+					<MessageScroller.Root class="min-h-0 flex-1">
+						<MessageScroller.Viewport>
+							{#if view.list.length}
+								<!-- Above the list (and always this tall), so rows added under it don't move the page. -->
+								<div
+									class="flex h-10 items-center justify-center px-4 text-xs text-muted-foreground"
+									data-older
+								>
+									{#if !view.more}
+										{view.list.length >= DM_KEEP
+											? `Only the last ${DM_KEEP.toLocaleString()} messages are kept`
+											: `The start of your chat with ${thread.friend.name}`}
+									{:else if olderFailed === view.username}
+										<Button variant="ghost" size="sm" onclick={loadOlder}>
+											Couldn't load older messages. Try again
+										</Button>
+									{:else}
+										<span {@attach nearTop} class="flex size-4">
+											{#if loadingOlder}<Spinner aria-label="Loading older messages" />{/if}
+										</span>
 									{/if}
-									<MessageScroller.Item messageId={m.id}>
-										<Message.Root align={m.mine ? 'end' : 'start'}>
-											<Message.Content class="gap-1">
-												{#if first}
-													<Message.Header class="gap-2">
-														{#if !m.mine}
-															<span class="text-foreground/80">{thread.friend.name}</span>
-														{/if}
-														<time
-															class="font-normal tabular-nums"
-															datetime={new Date(m.ts).toISOString()}
+								</div>
+							{/if}
+							<MessageScroller.Content
+								class={[
+									'gap-1',
+									overlay ? 'px-3 py-2' : 'px-4 py-6',
+									view.list.length && 'min-h-[calc(100%-2.5rem)] pt-0'
+								]}
+								role="log"
+								aria-live={loadingOlder ? 'off' : 'polite'}
+							>
+								{@const list = view.list}
+								{#each list as m, i (m.id)}
+									<!-- The top row changes nothing about itself when older ones load above it. -->
+									{@const top = i === 0 && view.more}
+									{@const day = top ? null : dayLabel(m.ts, list[i - 1]?.ts, today())}
+									{@const first = !!day || startsGroup(list, i)}
+									{@const whose = m.mine ? 'your message' : `message from ${thread.friend.name}`}
+									<!-- message id: what the scroller holds in place when older ones load above. -->
+									<div
+										in:fly={loadingOlder ? { duration: 0 } : enter}
+										data-message-id={m.id}
+										class={['flex flex-col', first && (i > 0 || top) && 'pt-4']}
+									>
+										{#if day}
+											<p
+												aria-live="off"
+												class="self-center pb-3 text-xs font-medium text-muted-foreground"
+											>
+												{day}
+											</p>
+										{/if}
+										<!-- Real heights: guessed ones would make a long history jump while scrolling. -->
+										<MessageScroller.Item messageId={m.id} class="[content-visibility:visible]">
+											<Message.Root
+												align={m.mine ? 'end' : 'start'}
+												class={[
+													'rounded-xl transition-colors duration-500 motion-reduce:transition-none',
+													flash === m.id && 'bg-emerald-500/20'
+												]}
+											>
+												<Message.Content class="gap-1">
+													{#if first}
+														<Message.Header class="gap-2">
+															{#if !m.mine}
+																<span class="text-foreground/80">{thread.friend.name}</span>
+															{/if}
+															<time
+																class="font-normal tabular-nums"
+																datetime={new Date(m.ts).toISOString()}
+															>
+																{timeFmt.format(m.ts)}
+															</time>
+														</Message.Header>
+													{/if}
+													{#if m.re}
+														{@const target = find(view, m.re)}
+														<MessageQuote
+															target={target && {
+																key: target.id,
+																mine: target.mine,
+																name: thread.friend.name,
+																text: target.text,
+																image: target.photo
+															}}
+															load={loadUpTo}
+															onjump={highlight}
+														/>
+													{/if}
+													{#if m.deleted}
+														<p
+															data-slot="deleted"
+															class="self-start rounded-2xl border border-dashed px-3.5 py-2 text-sm text-muted-foreground"
 														>
-															{timeFmt.format(m.ts)}
-														</time>
-													</Message.Header>
-												{/if}
-												<div
-													class={[
-														'group/msg relative flex max-w-[80%] items-center gap-1',
-														m.mine && 'self-end'
-													]}
-												>
-													<Bubble.Root
-														variant={m.mine ? 'default' : 'muted'}
-														class="max-w-full min-w-0 [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]"
-														{@attach openMenu(() => m)}
-													>
-														<Bubble.Content
+															Message deleted
+														</p>
+													{:else}
+														<div
 															class={[
-																'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
-																m.mine ? 'rounded-br-md' : 'rounded-bl-md'
+																'group/msg relative flex max-w-full items-center gap-1',
+																m.mine && 'flex-row-reverse'
 															]}
 														>
-															<MessageText text={m.text} />
-														</Bubble.Content>
-													</Bubble.Root>
-													{#if !m.mine && !m.id.startsWith('pending-')}
-														<button
-															type="button"
-															aria-label="Report message"
-															title="Report message"
-															class="rounded p-1 text-muted-foreground/60 transition-opacity outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 sm:opacity-0 sm:group-hover/msg:opacity-100 [@media(hover:none)]:[&:not(:focus-visible)]:sr-only"
-															onclick={() =>
-																report?.show({
-																	kind: 'message',
-																	messageId: m.id,
-																	username: thread.friend.username
-																})}
-														>
-															<Flag class="size-3.5" />
-														</button>
+															{#if m.photo}
+																{@const src = srcOf(m.photo)}
+																{@const pending = m.id.startsWith('pending-')}
+																{#if src && !broken.has(m.id)}
+																	<button
+																		type="button"
+																		{@attach openMenu(() => m)}
+																		onclick={() => (viewer = src)}
+																		class="relative max-w-full min-w-0 overflow-hidden rounded-2xl bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]"
+																		style:width="{fitWidth(m.photo.w, m.photo.h)}px"
+																		style:aspect-ratio="{m.photo.w} / {m.photo.h}"
+																		aria-label="Open photo{m.mine
+																			? ''
+																			: ` from ${thread.friend.name}`}"
+																	>
+																		<img
+																			{src}
+																			alt=""
+																			loading="lazy"
+																			class={['size-full object-cover', pending && 'opacity-60']}
+																			onerror={() => broken.add(m.id)}
+																		/>
+																		{#if pending}
+																			<span
+																				class="absolute right-2 bottom-2 flex size-6 items-center justify-center rounded-full bg-background/80"
+																				title="Sending"
+																			>
+																				<Spinner class="size-3.5" />
+																			</span>
+																		{/if}
+																	</button>
+																{:else if src}
+																	<button
+																		type="button"
+																		{@attach openMenu(() => m)}
+																		onclick={() => broken.delete(m.id)}
+																		class="flex items-center gap-2 rounded-2xl border border-dashed px-3.5 py-2 text-left text-sm text-muted-foreground hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+																	>
+																		<ImageOff class="size-4 shrink-0" />
+																		Couldn't load this photo. Try again
+																	</button>
+																{:else}
+																	<p
+																		{@attach openMenu(() => m)}
+																		class="flex items-center gap-2 rounded-2xl border border-dashed px-3.5 py-2 text-sm text-muted-foreground"
+																	>
+																		<ImageOff class="size-4 shrink-0" />
+																		Photo no longer available
+																	</p>
+																{/if}
+															{:else}
+																<Bubble.Root
+																	variant={m.mine ? 'default' : 'muted'}
+																	class="[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]"
+																	{@attach openMenu(() => m)}
+																>
+																	<Bubble.Content
+																		class={[
+																			'rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap',
+																			m.mine ? 'rounded-br-md' : 'rounded-bl-md'
+																		]}
+																	>
+																		<MessageText text={m.text} />
+																	</Bubble.Content>
+																</Bubble.Root>
+															{/if}
+															{#if !m.id.startsWith('pending-')}
+																<MessageAction
+																	onclick={() => reply(m)}
+																	aria-label="Reply to {whose}"
+																	title="Reply"
+																>
+																	<Reply class="size-4" />
+																</MessageAction>
+																<MessageAction
+																	onclick={(e) =>
+																		picker?.open(e.currentTarget, (emoji) => void react(m, emoji))}
+																	aria-label="Add reaction to {whose}"
+																	aria-haspopup="true"
+																	title="Add reaction"
+																>
+																	<SmilePlus class="size-4" />
+																</MessageAction>
+																{#if m.mine}
+																	<MessageAction
+																		onclick={(e) => askRemove(e.currentTarget, m, true)}
+																		aria-label="Delete message"
+																		aria-haspopup="true"
+																		title="Delete"
+																	>
+																		<Trash2 class="size-4" />
+																	</MessageAction>
+																{:else}
+																	<MessageAction
+																		onclick={() => flag(m)}
+																		aria-label="Report message"
+																		title="Report message"
+																	>
+																		<Flag class="size-4" />
+																	</MessageAction>
+																{/if}
+															{/if}
+														</div>
+														{#if m.reactions}
+															<ReactionChips
+																reactions={m.reactions}
+																name={() => thread.friend.name}
+																onreact={(emoji, on) => void react(m, emoji, on)}
+															/>
+														{/if}
 													{/if}
-												</div>
-												{#if m.mine && i === list.length - 1}
-													<span class="self-end text-xs text-muted-foreground">
-														{m.ts <= thread.seenUpTo ? 'Seen' : 'Sent'}
-													</span>
-												{/if}
-											</Message.Content>
-										</Message.Root>
-									</MessageScroller.Item>
-								</div>
-							{:else}
-								<div
-									class="m-auto flex max-w-xs flex-col items-center gap-3 text-center"
-									in:fly={enter}
-								>
-									<span
-										class="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
-									>
-										<MessagesSquare class="size-5" />
-									</span>
-									<div class="flex flex-col gap-1">
-										<p class="font-medium">No messages yet</p>
-										<p class="text-sm text-muted-foreground">Only the last 20 messages are kept.</p>
+													{#if m.mine && !m.deleted && i === list.length - 1}
+														<span data-slot="receipt" class="text-xs text-muted-foreground">
+															{m.ts <= thread.seenUpTo ? 'Seen' : m.photo?.url ? 'Sending' : 'Sent'}
+														</span>
+													{/if}
+												</Message.Content>
+											</Message.Root>
+										</MessageScroller.Item>
 									</div>
-								</div>
-							{/each}
-						</MessageScroller.Content>
-					</MessageScroller.Viewport>
-					<MessageScroller.Button />
-				</MessageScroller.Root>
-			</MessageScroller.Provider>
+								{:else}
+									<div
+										class="m-auto flex max-w-xs flex-col items-center gap-3 text-center"
+										in:fly={enter}
+									>
+										<span
+											class="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
+										>
+											<MessagesSquare class="size-5" />
+										</span>
+										<div class="flex flex-col gap-1">
+											<p class="font-medium">No messages yet</p>
+											<p class="text-sm text-muted-foreground">
+												The last {DM_KEEP.toLocaleString()} messages and {PHOTO_KEEP} photos are kept.
+											</p>
+										</div>
+									</div>
+								{/each}
+							</MessageScroller.Content>
+						</MessageScroller.Viewport>
+						<MessageScroller.Button />
+					</MessageScroller.Root>
+				</MessageScroller.Provider>
+			{/key}
 
-			<form
-				onsubmit={send}
-				data-composer
-				{@attach composerHeight}
-				class={['flex items-end gap-2', overlay ? 'p-2' : 'border-t px-3 py-3']}
-			>
-				<ComposerInput
-					bind:value={() => text, (v) => drafts.set(data.username, v)}
-					placeholder="Message @{thread.friend.username}"
-					aria-label="Message"
-					autocomplete="off"
-					maxlength={MAX_TEXT}
-				/>
-				<Button
-					type="submit"
-					size="icon"
-					class="size-10 rounded-full"
-					onmousedown={(e) => e.preventDefault()}
-					disabled={!text.trim()}
-					aria-label="Send"
-					title="Send"
+			<div data-composer {@attach composerHeight}>
+				{#if answering}
+					<div
+						class={['flex items-center gap-2 pr-2 pl-4', overlay ? 'pt-1' : 'border-t pt-2']}
+						data-reply-bar
+					>
+						<div class="min-w-0 flex-1 border-l-2 border-emerald-500 pl-2 text-xs">
+							<p class="truncate font-medium">
+								Replying to {answering.mine ? 'yourself' : thread.friend.name}
+							</p>
+							<p class="truncate text-muted-foreground">{answering.text.slice(0, 200)}</p>
+						</div>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="shrink-0 rounded-full text-muted-foreground"
+							onclick={() => {
+								replyTo = undefined;
+								composer?.focus();
+							}}
+							aria-label="Cancel reply"
+							title="Cancel reply"
+						>
+							<X />
+						</Button>
+					</div>
+				{/if}
+				<form
+					onsubmit={send}
+					class={[
+						'flex items-end gap-2',
+						overlay ? 'p-2' : 'px-3 py-3',
+						!overlay && !answering && 'border-t'
+					]}
 				>
-					<SendHorizontal />
-				</Button>
-			</form>
+					<input
+						bind:this={fileInput}
+						type="file"
+						accept={IMAGE_TYPES.join(',')}
+						multiple
+						hidden
+						onchange={(e) => {
+							void sendFiles([...(e.currentTarget.files ?? [])]);
+							e.currentTarget.value = '';
+						}}
+					/>
+					<Button
+						variant="ghost"
+						size="icon"
+						class="size-10 shrink-0 rounded-full text-muted-foreground"
+						onclick={() => fileInput?.click()}
+						aria-label="Attach photo"
+						title="Send a photo or GIF"
+					>
+						<ImagePlus />
+					</Button>
+					<ComposerInput
+						bind:ref={composer}
+						bind:value={() => text, (v) => drafts.set(data.username, v)}
+						onkeydown={(e) => {
+							if (e.key !== 'Escape' || !answering) return;
+							e.preventDefault();
+							replyTo = undefined;
+						}}
+						onpaste={onPaste}
+						placeholder="Message @{thread.friend.username}"
+						aria-label="Message"
+						autocomplete="off"
+						maxlength={MAX_TEXT}
+					/>
+					<Button
+						type="submit"
+						size="icon"
+						class="size-10 rounded-full"
+						onmousedown={(e) => e.preventDefault()}
+						disabled={!text.trim()}
+						aria-label="Send"
+						title="Send"
+					>
+						<SendHorizontal />
+					</Button>
+				</form>
+			</div>
 			<!-- The scroller hides its viewport until hydration scrolls it to the end. In the server HTML
 			     (after the composer, so the layout is final), scroll to the newest message and show it right
 			     away. Inline scripts don't run on client navigation, which keeps the hide. -->
@@ -504,8 +953,19 @@
 			{@html '<script>(function(v){if(v){v.scrollTop=v.scrollHeight;v.style.visibility="visible"}})(document.querySelector("[data-slot=message-scroller-viewport]"))</' +
 				'script>'}
 		</SsrBoundary>
+
+		{#if dragging}
+			<div
+				class="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-foreground/20 bg-background/80 text-sm text-muted-foreground"
+				transition:fade={{ duration: 120 }}
+			>
+				Drop a photo to send it
+			</div>
+		{/if}
 	</section>
 </div>
 
 <ReportDialog bind:this={report} />
 <MessageMenu bind:this={menu} />
+<ReactionPicker bind:this={picker} />
+<PhotoViewer bind:src={viewer} />

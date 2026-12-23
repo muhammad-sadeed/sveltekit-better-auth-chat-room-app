@@ -8,7 +8,8 @@ export const reports = db.collection<{
 	kind: 'bug' | 'user' | 'message';
 	reporterId: string;
 	targetUserId?: string;
-	message?: { id: string; text: string; ts: Date; from: string };
+	/** `photo`: id in `reportPhotos` (kept 90 days); null if it couldn't be copied. */
+	message?: { id: string; text: string; ts: Date; from: string; photo?: string | null };
 	reason: string;
 	details: string;
 	page?: string;

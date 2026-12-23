@@ -7,6 +7,7 @@ import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
 import { db, ensureIndexes } from './mongo.ts';
 import { sendEmail } from './email.ts';
+import { pushSubs } from './push.ts';
 import { codeEmail, resetEmail } from './email-pure.ts';
 import {
 	BETTER_AUTH_URL,
@@ -47,6 +48,17 @@ export const auth = betterAuth({
 	baseURL: BETTER_AUTH_URL,
 	secret: BETTER_AUTH_SECRET,
 	database: mongodbAdapter(db),
+	databaseHooks: {
+		session: {
+			delete: {
+				// Signed out (here, by an admin, by a password reset): that browser gets no more notifications.
+				after: async ({ id }) =>
+					void (await pushSubs
+						.deleteMany({ sid: id })
+						.catch((e) => console.error('push cleanup failed:', e)))
+			}
+		}
+	},
 	socialProviders: {
 		google: {
 			clientId: GOOGLE_CLIENT_ID as string,
