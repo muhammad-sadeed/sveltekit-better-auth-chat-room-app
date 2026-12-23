@@ -249,7 +249,7 @@
 								maxlength={10}
 								autocomplete="off"
 								required
-								class="text-center font-mono text-lg tracking-[0.3em] uppercase"
+								class="h-11 text-center font-mono text-lg tracking-[0.3em] uppercase md:text-lg"
 							/>
 							{#if joinRoom.result?.error}
 								<p class="text-sm text-destructive">{joinRoom.result.error}</p>

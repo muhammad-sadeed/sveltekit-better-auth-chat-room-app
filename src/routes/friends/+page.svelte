@@ -229,9 +229,15 @@
 								<span class="sr-only">unread messages</span>
 							</span>
 						{/if}
-						<Button size="sm" variant={p.unread ? 'default' : 'outline'} href="/dm/{p.username}">
+						<Button
+							size="sm"
+							variant={p.unread ? 'default' : 'outline'}
+							class="max-md:size-8 max-md:p-0"
+							href="/dm/{p.username}"
+							title="Message"
+						>
 							<MessageSquare />
-							Message
+							<span class="max-md:sr-only">Message</span>
 						</Button>
 						<Button
 							size="icon-sm"
