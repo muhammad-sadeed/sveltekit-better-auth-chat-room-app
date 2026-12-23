@@ -245,11 +245,11 @@
 								{...joinRoom.fields.code.as('text')}
 								id="code"
 								bind:ref={codeInput}
-								placeholder="ABC234"
-								maxlength={10}
+								placeholder="PFA94 79MJ6"
+								maxlength={20}
 								autocomplete="off"
 								required
-								class="h-11 text-center font-mono text-lg tracking-[0.3em] uppercase md:text-lg"
+								class="h-11 text-center font-mono text-lg tracking-wider uppercase md:text-lg"
 							/>
 							{#if joinRoom.result?.error}
 								<p class="text-sm text-destructive">{joinRoom.result.error}</p>
