@@ -8,6 +8,8 @@ export const variables = defineEnvVars({
 	GOOGLE_CLIENT_SECRET: {},
 	TURN_URL: {},
 	TURN_SECRET: {},
+	/** Optional. Firebase service account JSON, for the native app's notifications. Unset: phones can't register. */
+	FCM_SERVICE_ACCOUNT: { schema: (v: string | undefined) => v ?? '' },
 	/** Optional. Resend API key + sender (e.g. `Burble <no-reply@name.runs-on.dev>`). Unset: dev logs codes, prod sign-up fails. */
 	/** Optional (sendEmail logs codes in dev, fails sign-up in prod without them). Unset in CI/previews. */
 	RESEND_API_KEY: { schema: (v: string | undefined) => v ?? '' },

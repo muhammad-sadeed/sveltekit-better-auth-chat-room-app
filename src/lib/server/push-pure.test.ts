@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { createECDH } from 'node:crypto';
-import { isPushEndpoint, pushFor, vapidKeys } from './push-pure.ts';
+import { createDecipheriv, createECDH, randomBytes } from 'node:crypto';
+import { isPushEndpoint, phone, pushFor, sealPush, vapidKeys } from './push-pure.ts';
 
 test('VAPID keys: stable per secret, a matching P-256 pair', () => {
 	const a = vapidKeys('secret-a');
@@ -75,4 +75,40 @@ test('the longest message still fits a push payload (about 4 KB)', () => {
 	const who = { name: '😀'.repeat(20), username: 'a'.repeat(20) };
 	const { message } = pushFor('dm', who, '😀'.repeat(4000));
 	expect(Buffer.byteLength(JSON.stringify(message))).toBeLessThan(3000);
+});
+
+/** What the app does with `data.c`. */
+function open(key: string, sealed: string) {
+	const all = Buffer.from(sealed, 'base64');
+	const d = createDecipheriv('aes-256-gcm', Buffer.from(key, 'base64url'), all.subarray(0, 12));
+	d.setAuthTag(all.subarray(-16));
+	return Buffer.concat([d.update(all.subarray(12, -16)), d.final()]).toString();
+}
+
+test('phone notifications: only the key opens them, a new IV each time, fits FCM', () => {
+	const key = randomBytes(32).toString('base64url');
+	const who = { name: '😀'.repeat(20), username: 'a'.repeat(20) };
+	const { message } = pushFor('dm', who, '😀'.repeat(4000));
+	const json = JSON.stringify({ ...message, at: Date.now(), kind: 'dm' });
+	const a = sealPush(key, json);
+	expect(open(key, a)).toBe(json);
+	expect(a).not.toBe(sealPush(key, json));
+	expect(() => open(randomBytes(32).toString('base64url'), a)).toThrow();
+	expect(a.length + 'c'.length).toBeLessThan(4096); // FCM's limit on data
+});
+
+test('phone registration: an FCM token and a 32-byte key', () => {
+	const key = randomBytes(32).toString('base64url');
+	const token = 'dQw4w9_-:APA91b.x%3A';
+	expect(phone.safeParse({ token, key }).success).toBe(true);
+	for (const bad of [
+		{ token: '', key },
+		{ token: 'https://fcm.googleapis.com/x', key },
+		{ token: 'a b', key },
+		{ token: 'a'.repeat(1025), key },
+		{ token, key: key.slice(1) },
+		{ token, key: key + '=' },
+		{ token: { $ne: null }, key }
+	])
+		expect(phone.safeParse(bad).success).toBe(false);
 });

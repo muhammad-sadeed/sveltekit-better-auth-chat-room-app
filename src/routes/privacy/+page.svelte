@@ -37,8 +37,9 @@
 		</li>
 		<li>
 			<strong>Signed-in devices.</strong> For each: when you signed in, about when it was last used, its
-			IP address and its browser type. Deleted when you sign out, or about 30 days after you last used
-			Burble there. You can see and end them in Settings.
+			IP address and its browser type (for the Burble app, the app's version, your phone's system and
+			its model). Deleted when you sign out, or about 30 days after you last used Burble there. You can
+			see and end them in Settings.
 		</li>
 		<li>
 			<strong>When you were last online.</strong> Only the latest time. Your friends see it.
@@ -117,6 +118,13 @@
 		content, with the sender's name and the start of the message, is encrypted, so they can't read
 		it. They can see that and when you get one, and may hold it while your device is offline: a
 		message for up to a day, a missed call or friend request for up to 3 days.
+	</p>
+	<p>
+		If you use the Burble app on your phone, we store the notification address Google gives the app
+		and a key the app makes, until you turn notifications off there or sign out, or about 30 days
+		after you last used the app. These notifications go through Google's Firebase. Their content is
+		encrypted with that key, so Google can't read it. Google does learn that your phone got
+		something, and when, and may hold it while your phone is offline, for as long as above.
 	</p>
 
 	<h2>Who else is involved</h2>

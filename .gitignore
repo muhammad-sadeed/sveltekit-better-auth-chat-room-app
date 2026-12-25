@@ -29,3 +29,9 @@ vite.config.ts.timestamp-*
 # Android signing keys (never commit)
 *.jks
 *.keystore
+
+# Mobile app: generated native projects and Expo's cache
+/mobile/android
+/mobile/ios
+/mobile/.expo
+/mobile/expo-env.d.ts

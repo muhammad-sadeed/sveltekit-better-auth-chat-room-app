@@ -107,7 +107,6 @@ function ring(call: Call, callerName: string) {
 			{ $set: { expiresAt: new Date() } }
 		);
 		if (modifiedCount) over('missed');
-		else if (!(await calls.findOne({ _id, nonce }))) over('callover'); // e.g. unfriended meanwhile
 	});
 }
 

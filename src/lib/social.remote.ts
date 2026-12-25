@@ -53,7 +53,7 @@ import {
 import { username } from '#lib/server/social-pure.ts';
 import { userIdArg } from '#lib/server/admin-pure.ts';
 import { rotateInboxes, topicOf } from '#lib/server/inbox-db.ts';
-import { push } from '#lib/server/push.ts';
+import { deliver, inBackground, push } from '#lib/server/push.ts';
 
 const MAX_DM = 4000;
 /** Caps what one user can accumulate, so request spam can't bloat their friends list. */
@@ -370,10 +370,19 @@ async function unfriend(me: string, other: string) {
 	const gone = await endFriendship(me, other);
 	await Promise.all([
 		hideChat(conv).catch(notHidden), // finishEnded gets to it
-		calls.deleteOne({ _id: conv }),
+		stopCall(conv),
 		// The ex-friend may have kept my inbox topic (and I theirs): new ones for both.
 		gone && rotateInboxes(me, other)
 	]);
+}
+
+/** Deletes the pair's call. Devices it's still ringing on stop; no `rung` yet: `ring()` sees to it. */
+async function stopCall(conv: string) {
+	const call = await calls.findOneAndDelete({ _id: conv });
+	if (!call?.rung || call.acceptedAt || call.ended || call.expiresAt <= new Date()) return;
+	const { from, to, rung: only } = call;
+	const at = call.startedAt.getTime() + 1;
+	inBackground(() => deliver(to, 'callover', { id: from, name: '' }, { at, only }));
 }
 
 /**
@@ -624,7 +633,7 @@ export const sendDm = command(
 			re: messageId.optional(),
 			photo: z.object({ file: z.file().max(MAX_GIF), w: dim, h: dim }).optional()
 		})
-		.refine((m) => !!m.text !== !!m.photo),
+		.refine((m) => !!m.text !== !!m.photo, 'Send a message or a photo'),
 	async ({ username: name, text, re, photo }) => {
 		const user = requireUser();
 		await rateLimit(`dm:${user.id}`, 30, 60);

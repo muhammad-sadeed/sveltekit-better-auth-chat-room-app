@@ -33,6 +33,8 @@ test.each([
 		'Mozilla/5.0 (Linux; Android 15; Pixel 8 Build/AP3A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36',
 		'Burble chat bubble on Android'
 	],
+	['Burble/2.0.0 (Android 15; Pixel 8)', 'Burble app on Android'],
+	['Burble/2.0.0 (iPhone; iOS 19)', 'Burble app on iPhone'],
 	['curl/8.7.1', 'Unknown device'],
 	['', 'Unknown device'],
 	[null, 'Unknown device'],

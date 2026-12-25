@@ -57,6 +57,10 @@ describe('docJson', () => {
 		expect(o.nested).toEqual({ idToken: '[redacted]', ok: 1 });
 		expect(o.list[0].name).toBe('n');
 		expect(JSON.parse(docJson({ identifier: 'reset-password:tok' })).identifier).toBe('[redacted]');
+		expect(JSON.parse(docJson({ token: 't', key: 'k' }))).toEqual({
+			token: '[redacted]',
+			key: '[redacted]'
+		});
 		const sub = JSON.parse(docJson({ endpoint: 'https://x', p256dh: 'k', auth: 's', userId: 'u' }));
 		expect(sub).toEqual({
 			endpoint: '[redacted]',
