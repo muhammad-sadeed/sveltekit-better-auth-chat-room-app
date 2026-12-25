@@ -12,7 +12,7 @@ Authenticated peer-to-peer chat rooms. Server handles auth + room codes only; me
 
 ## Commands
 
-Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lockfile).
+Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lockfile; `mobile/` is its own package with its own).
 
 | Task         | Command                                                               |
 | ------------ | --------------------------------------------------------------------- |
@@ -39,6 +39,7 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/lib/sounds.ts` — `play(name)`, `ring(kind)` (returns stop), on/off setting; `src/lib/chat/speaking.ts` — who is talking
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
+- `mobile/` — native app (Expo), so far only a test app; imports `src/lib/chat/*.ts`
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
 
 ## Conventions
@@ -69,6 +70,14 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-25 — native app, step 1: a test app joins rooms (Claude, via 1 agent)
+
+- `mobile/`: Expo 58 / React Native 0.88 test app (own `package.json` and `bun.lock`, no design). It proved on an Android 15 emulator that a native app can join rooms with the unchanged website: text, replies, reactions, typing, history, images, voice, 3 people. Metro imports `src/lib/chat/*.ts` directly. It needs a test-only server (`.e2e/mobile/`), so it can't use the live site.
+- `peer-connection.ts` works around two react-native-webrtc bugs: description changes aren't queued (both sides changing voice at once stayed silent for good), and one arriving after close crashes the app. `polyfills.ts` must be the first import.
+- Android cuts a hidden app's network after ~5 s and React Native freezes its timers: leave the room and drop the relays on hiding, rejoin on return (1–3 s; without it up to 50 s). A call in the background needs a foreground service.
+- **To do before `room.ts` becomes the real app's**: disable every incoming track until its peer is verified (WebRTC plays tracks before `onPeerStream`); rate gates for react/typing/voice; images as files, not base64; throttle typing; the `blocked` list, ticket refresh, `roomCheckIn`; name fallback for peers without `hello`; guard `createOffer` after close; rejoin when the network returns.
+- Not verified: real phones, a real voice, mobile networks, iPhone, release build.
 
 ### 2026-12-23 — home: room cards line up on desktop (Claude)
 
