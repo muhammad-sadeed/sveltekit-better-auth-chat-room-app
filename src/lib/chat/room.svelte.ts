@@ -484,13 +484,20 @@ export class Room {
 		if (!this.#local || this.#fed.has(peerId)) return;
 		if (!this.#welcome(peerId) || !(peerId in this.voices)) return;
 		this.#fed.add(peerId);
-		this.#room.addStream(this.#local, { target: peerId }).forEach((p) => p.catch(() => {}));
+		const stream = this.#local;
+		// trystero adds the mic a moment later: too late for an #unfeed in between, so do that again.
+		void Promise.allSettled(this.#room.addStream(stream, { target: peerId })).then(() => {
+			if (this.#local !== stream || !this.#fed.has(peerId)) this.#cut(stream, peerId);
+		});
 	}
 
 	#unfeed(peerId: string) {
-		if (!this.#fed.delete(peerId) || !this.#local) return;
+		if (this.#fed.delete(peerId) && this.#local) this.#cut(this.#local, peerId);
+	}
+
+	#cut(stream: MediaStream, peerId: string) {
 		try {
-			this.#room.removeStream(this.#local, { target: peerId });
+			this.#room.removeStream(stream, { target: peerId });
 		} catch {
 			// peer already gone
 		}

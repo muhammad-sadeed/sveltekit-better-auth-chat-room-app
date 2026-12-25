@@ -73,6 +73,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-25 — fix: someone blocked in voice could keep hearing me (Claude)
+
+- trystero's `addStream` adds the mic a moment after it's called, so an `#unfeed` in between (blocking them, or they leave voice) removed nothing, and they heard me until I left voice. `#feed` now checks again once it's done and cuts them off. Found in review, not seen happening.
+- Verified: voice and block tests (39 checks) with the website's `Room` in Chromium. The race itself isn't reproduced.
+
 ### 2026-12-25 — native app, step 2: the server part (Claude, via 6 agents)
 
 - **App API**: each entry calls the website's own remote function, so rules and limits are shared: change them there. Commands and queries are called directly, forms through SvelteKit's internal `form.__.fn` (`submit()`), which is why kit is pinned to `~3.1.0`: before raising it, check that a refused form still answers 400. **A new remote function isn't reachable from the app until it's in the table**, with an access level (`public`, `session`, default = verified + username, since the page gate doesn't run for `/api`).
