@@ -1,32 +1,38 @@
 import { createHash } from 'node:crypto';
+import { error } from '@sveltejs/kit';
 import { waitUntil } from '@vercel/functions';
 import { ObjectId } from 'mongodb';
-import { BETTER_AUTH_SECRET, BETTER_AUTH_URL } from '$app/env/private';
+import { BETTER_AUTH_SECRET, BETTER_AUTH_URL, FCM_SERVICE_ACCOUNT } from '$app/env/private';
 import { dmText } from '#lib/chat/dm.ts';
 import { cleanName } from '#lib/chat/protocol.ts';
+import { fcm } from './fcm.ts';
 import { db, ensureIndexes } from './mongo.ts';
-import { pushFor, vapidKeys, type PushKind } from './push-pure.ts';
-import { cooldown } from './ratelimit.ts';
+import { phone, pushFor, sealPush, vapidKeys, type PushKind } from './push-pure.ts';
+import { cooldown, rateLimit } from './ratelimit.ts';
 
 const vapid = vapidKeys(BETTER_AUTH_SECRET);
 /** Browsers subscribe with this (applicationServerKey). */
 export const pushKey = vapid.publicKey;
+const phones = fcm(FCM_SERVICE_ACCOUNT);
 
 /** How long a sign-in lasts without use (better-auth's session, set in auth.ts, which imports this file). */
 export const SESSION_SEC = 30 * 24 * 3600;
 
-/** Browsers that want notifications. A browser has one owner: whoever signed in there last. */
-export const pushSubs = db.collection<{
-	_id: string; // sha256 of the endpoint
-	userId: string;
-	/** better-auth session id: the session going away takes the subscription with it (see auth.ts). */
-	sid: string;
-	endpoint: string;
-	p256dh: string;
-	auth: string;
-	/** Last renewed: by a page load, or with its session (see auth.ts). */
-	at: Date;
-}>('pushSubs');
+type Browser = { endpoint: string; p256dh: string; auth: string; token?: never; key?: never };
+/** The native app: its FCM registration token and the key only it and we have. */
+type Phone = { token: string; key: string; endpoint?: never };
+
+/** Browsers and phones that want notifications. Each has one owner: whoever registered there last. */
+export const pushSubs = db.collection<
+	{
+		_id: string; // sha256 of the endpoint or token
+		userId: string;
+		/** better-auth session id: the session going away takes the subscription with it (see auth.ts). */
+		sid: string;
+		/** Last renewed: by a page load, or with its session (see auth.ts). */
+		at: Date;
+	} & (Browser | Phone)
+>('pushSubs');
 ensureIndexes(pushSubs, [
 	{ key: { userId: 1, at: -1 } },
 	{ key: { sid: 1 } },
@@ -37,18 +43,35 @@ ensureIndexes(pushSubs, [
 const MAX_PER_USER = 10;
 export const subId = (endpoint: string) => createHash('sha256').update(endpoint).digest('hex');
 
-export async function savePushSub(sub: {
-	userId: string;
-	sid: string;
-	endpoint: string;
-	p256dh: string;
-	auth: string;
-}) {
-	await pushSubs.updateOne(
-		{ _id: subId(sub.endpoint) },
-		{ $set: { ...sub, at: new Date() } },
-		{ upsert: true }
-	);
+type Owner = { userId: string; sid: string };
+
+export async function savePushSub(sub: Owner & { endpoint: string; p256dh: string; auth: string }) {
+	await save(subId(sub.endpoint), sub);
+}
+
+/** Throws 501 without FCM, 429, or 400 for a token or key that can't be one. */
+export async function savePhone({
+	userId,
+	sid,
+	token,
+	key
+}: Owner & { token: string; key: string }) {
+	if (!phones) error(501, "Notifications aren't set up");
+	await rateLimit(`push:${userId}`, 60, 600);
+	const data = phone.safeParse({ token, key });
+	if (!data.success) error(400, "This phone's notification address isn't valid");
+	await save(subId(data.data.token), { userId, sid, ...data.data });
+}
+
+/** Only the caller's own; anything else is left alone without saying so. */
+export async function dropPhone(userId: string, token: string) {
+	await rateLimit(`push:${userId}`, 60, 600);
+	const data = phone.shape.token.safeParse(token);
+	if (data.success) await pushSubs.deleteOne({ _id: subId(data.data), userId });
+}
+
+async function save(_id: string, sub: Owner & (Browser | Phone)) {
+	await pushSubs.updateOne({ _id }, { $set: { ...sub, at: new Date() } }, { upsert: true });
 	const old = await pushSubs
 		.find({ userId: sub.userId }, { projection: { _id: 1 } })
 		.sort({ at: -1 })
@@ -108,8 +131,8 @@ export function pushDeleted(id: ObjectId) {
 }
 
 /**
- * Sends to `to`'s browsers (`only`: just these) and returns the ids of those that may have got it, or
- * null if there was no one to tell. `at` (ms): browsers ignore news older than what they had last.
+ * Sends to `to`'s browsers and phones (`only`: just these) and returns the ids of those that may have got it, or
+ * null if there was no one to tell. `at` (ms): devices ignore news older than what they had last.
  */
 export async function deliver(
 	to: string,
@@ -142,12 +165,20 @@ export async function deliver(
 		{ name: cleanName(from.name), username: profile.username },
 		text
 	);
-	const { sendNotification } = await import('web-push'); // only loaded where there's someone to notify
+	// Only loaded where there's a browser to notify.
+	const webPush = subs.some((s) => s.token === undefined) ? await import('web-push') : null;
 	const got = await Promise.all(
 		subs.map(async (s) => {
+			if (s.token !== undefined) {
+				if (!phones) return [];
+				const data = sealPush(s.key, JSON.stringify({ ...message, at, kind }));
+				const result = await phones.send(s.token, data, { ttl, urgency });
+				if (result === 'gone') await pushSubs.deleteOne({ _id: s._id });
+				return result === 'sent' || result === 'unknown' ? [s._id] : [];
+			}
 			try {
 				// Follows no redirects (plain https.request).
-				await sendNotification(
+				await webPush!.sendNotification(
 					{ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
 					JSON.stringify({ ...message, at }),
 					{

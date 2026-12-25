@@ -1,4 +1,5 @@
-import { createECDH, createHmac } from 'node:crypto';
+import { createCipheriv, createECDH, createHmac, randomBytes } from 'node:crypto';
+import { z } from 'zod';
 import { preview } from '#lib/notify-pure.ts';
 
 // Dependency-free parts of push.ts (unit testable without the SvelteKit env).
@@ -31,6 +32,23 @@ export function isPushEndpoint(s: string) {
 	if (!URL.canParse(s)) return false;
 	const u = new URL(s);
 	return u.protocol === 'https:' && !u.port && !u.username && !u.password && HOSTS.test(u.hostname);
+}
+
+/** What the native app registers: FCM's registration token, and 32 random bytes it made (base64url). */
+export const phone = z.object({
+	token: z
+		.string()
+		.max(1024)
+		.regex(/^[A-Za-z0-9_:%.-]+$/),
+	key: z.string().regex(/^[\w-]{43}$/)
+});
+
+/** A notification only the phone can read (Google carries it): base64 of iv(12), AES-256-GCM, tag(16). */
+export function sealPush(key: string, payload: string) {
+	const iv = randomBytes(12); // never twice with the same key
+	const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64url'), iv);
+	const body = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+	return Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64');
 }
 
 export type PushKind = 'dm' | 'dmgone' | 'call' | 'missed' | 'callover' | 'request' | 'accepted';

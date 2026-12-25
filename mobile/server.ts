@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import type { Ticket } from '../src/lib/chat/protocol.ts';
 
 /** On the emulator, `adb reverse` points this at the Mac. */
@@ -10,23 +11,31 @@ export type RoomData = {
 	ticketKey: JsonWebKey;
 	me: { id: string; name: string };
 	ticket: Ticket;
+	/** People I blocked. shortcut: this test app doesn't hide them. */
+	blocked: { id: string; username: string }[];
 };
 
-async function call<T>(path: string, body: object, token?: string): Promise<T> {
-	const res = await fetch(`${SERVER}/api/native/${path}`, {
+/** The app API (src/lib/server/app-api.ts). */
+async function call<T>(name: string, arg: unknown, token?: string): Promise<T> {
+	const res = await fetch(`${SERVER}/api/app/${name}`, {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/json',
+			'user-agent': `Burble/0.0.1 (${Platform.OS === 'ios' ? 'iPhone; iOS' : 'Android'} ${Platform.Version})`,
 			...(token && { authorization: `Bearer ${token}` })
 		},
-		body: JSON.stringify(body)
+		body: JSON.stringify(arg)
 	});
-	if (!res.ok) throw new Error(`${path}: ${res.status} ${(await res.text()).slice(0, 200)}`);
-	return (await res.json()) as T;
+	const { data, error } = (await res.json()) as { data?: T; error?: { message: string } };
+	if (!res.ok) throw new Error(`${name}: ${error?.message ?? res.status}`);
+	return data as T;
 }
 
-export const signIn = (email: string, password: string) =>
-	call<{ token: string }>('sign-in', { email, password });
+export async function signIn(email: string, password: string) {
+	const res = await call<{ token?: string }>('signIn', { email, password });
+	if (!res.token) throw new Error('Verify your email on the website first');
+	return res.token;
+}
 
 export const openRoom = (token: string, code: string, peerId: string) =>
-	call<RoomData>('room', { code, peerId }, token);
+	call<RoomData>('openRoom', { code, peerId }, token);

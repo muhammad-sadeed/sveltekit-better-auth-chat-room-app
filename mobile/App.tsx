@@ -32,8 +32,8 @@ export default function App() {
 	};
 
 	async function join() {
-		const { token } = await signIn(email.trim(), password);
-		const data = await openRoom(token, code.trim().toUpperCase(), selfId);
+		const token = await signIn(email.trim(), password);
+		const data = await openRoom(token, code, selfId);
 		setMe(data.me.name);
 		log(`joining as ${data.me.name}`);
 		enter(data);

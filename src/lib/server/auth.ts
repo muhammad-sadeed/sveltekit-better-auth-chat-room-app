@@ -38,6 +38,13 @@ ensureIndexes(db.collection('verification'), [
 	{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }
 ]);
 
+// Two sign-ups at the same moment (a double tap) made two users for one person, after which Google refused
+// both. On their own: if duplicates exist already these can't be built (logged), and the rest still is.
+ensureIndexes(db.collection('user'), [{ key: { email: 1 }, unique: true, name: 'email_unique' }]);
+ensureIndexes(db.collection('account'), [
+	{ key: { providerId: 1, accountId: 1 }, unique: true, name: 'provider_account_unique' }
+]);
+
 export const auth = betterAuth({
 	baseURL: BETTER_AUTH_URL,
 	secret: BETTER_AUTH_SECRET,
@@ -80,7 +87,8 @@ export const auth = betterAuth({
 	},
 	emailVerification: { sendOnSignIn: true, autoSignInAfterVerification: true },
 	plugins: [
-		bearer(),
+		// The native apps' sign-in (app-api.ts). Signed only: a token read from the database is no use.
+		bearer({ requireSignature: true }),
 		emailOTP({
 			otpLength: 6,
 			expiresIn: 600,

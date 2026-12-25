@@ -67,7 +67,7 @@ export function photoResponse(doc: Stored) {
 			'Content-Type': doc.type,
 			// Vary: another account in this browser must not be served it from the cache.
 			'Cache-Control': 'private, max-age=3600',
-			Vary: 'Cookie',
+			Vary: 'Cookie, Authorization',
 			'X-Content-Type-Options': 'nosniff',
 			'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
 			'Cross-Origin-Resource-Policy': 'same-origin'

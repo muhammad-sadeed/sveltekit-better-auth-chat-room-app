@@ -8,14 +8,22 @@ import { DB_DOWN, isDbDown } from '#lib/server/mongo.ts';
 import { startAscii } from '#lib/ascii.ts';
 import { AFTER_LOGIN, returnPath } from '#lib/server/after-login.ts';
 import { LEGAL_PAGES } from '#lib/legal.ts';
+import { ApiError, bearerOnly, errorResponse } from '#lib/server/app-api-pure.ts';
+
+/** The native apps' API. Not for remote calls: there the route is whatever the client's header says. */
+const isAppCall = (event: RequestEvent) =>
+	!event.isRemoteRequest && event.route.id === '/api/app/[name]';
 
 export async function handle({ event, resolve }) {
+	const app = isAppCall(event);
+	if (app) bearerOnly(event);
 	let session;
 	try {
 		session = await auth.api.getSession({ headers: event.request.headers });
 	} catch (e) {
 		// Only the database can make this fail (better-auth wraps the driver error): 503 instead of a bare 500.
 		console.error('getSession failed:', e);
+		if (app) return errorResponse(new ApiError(503, DB_DOWN));
 		error(503, DB_DOWN);
 	}
 	event.locals.user = session?.user ?? null;
@@ -32,6 +40,10 @@ export async function handle({ event, resolve }) {
 	if (blocked) return blocked;
 	await gate(event);
 	const response = await svelteKitHandler({ event, resolve, auth, building: false });
+	if (app) {
+		response.headers.delete('set-cookie');
+		response.headers.set('Cache-Control', 'no-store');
+	}
 	// Clickjacking (sign-out/delete-account forms), MIME sniffing, referrer leaks of room codes.
 	response.headers.set('X-Frame-Options', 'DENY');
 	if (!response.headers.has('Content-Security-Policy'))
@@ -122,7 +134,7 @@ const esc = (s: string) =>
 	);
 
 /**
- * Remote functions that stay callable: the forms of the pages that stay up (an admin may still be signed in
+ * Remote functions (and the same names in the app API) that stay callable: the forms of the pages that stay up (an admin may still be signed in
  * to a non-admin account there), and `roomCheckIn`, or rooms with people in them would be deleted as empty
  * (it checks for a signed-in user itself).
  */
@@ -140,18 +152,24 @@ const OPEN_REMOTE = new Set([
 /**
  * Maintenance mode (set in /admin): non-admins get a 503. Pages: everything except /login,
  * /verify, /forgot and /reset (admins sign in / recover there), /privacy and /terms. Remote functions: only for signed-in
- * non-admins, except OPEN_REMOTE. /api (auth callbacks) is untouched.
+ * non-admins, except OPEN_REMOTE (the app API likewise). The rest of /api (auth callbacks) is untouched.
  */
 async function maintenance(event: RequestEvent): Promise<Response | undefined> {
 	const { pathname } = event.url;
 	const user = event.locals.user;
 	if (user && isAdmin(user.id)) return;
+	const app = isAppCall(event);
 	// For remote calls event.url is the calling page's (a client-sent header): never trust `pathname` there.
 	const remote = event.isRemoteRequest;
-	if (!remote && (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/'))) return;
+	if (!app && !remote && (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')))
+		return;
 	const cfg = (await getSiteConfig()).maintenance;
 	if (!cfg.on) return;
 	const message = cfg.message || 'Down for maintenance. Please try again soon.';
+	if (app) {
+		if (!user || OPEN_REMOTE.has(event.params.name ?? '')) return;
+		return errorResponse(new ApiError(503, message, { code: 'maintenance' }));
+	}
 	// Remote function id, <hash>/<name>: from /_app/remote/<id>, or ?/remote=<id> on a form posted without JS.
 	const id = remote
 		? new URL(event.request.url).pathname.split('/remote/')[1]

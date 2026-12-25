@@ -38,8 +38,10 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/service-worker.ts` + `src/lib/push.svelte.ts` + `src/lib/server/push{,-pure}.ts` + `src/routes/api/push` — Web Push (DMs, calls, friend requests) and the offline page
 - `src/lib/sounds.ts` — `play(name)`, `ring(kind)` (returns stop), on/off setting; `src/lib/chat/speaking.ts` — who is talking
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
-- `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`)
+- `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`, `FCM_SERVICE_ACCOUNT`)
 - `mobile/` — native app (Expo), so far only a test app; imports `src/lib/chat/*.ts`
+- `src/lib/server/app-api{,-pure}.ts` + `src/routes/api/app/[name]` — what the native app calls: `POST /api/app/<name>`, bearer token, JSON (function table in `app-api.ts`)
+- `src/lib/server/fcm.ts` — notifications to the native Android app; `server/open-room.ts` — what a room needs, shared by the page and the app
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
 
 ## Conventions
@@ -71,9 +73,19 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-25 — native app, step 2: the server part (Claude, via 6 agents)
+
+- **App API**: each entry calls the website's own remote function, so rules and limits are shared: change them there. Commands and queries are called directly, forms through SvelteKit's internal `form.__.fn` (`submit()`), which is why kit is pinned to `~3.1.0`: before raising it, check that a refused form still answers 400. **A new remote function isn't reachable from the app until it's in the table**, with an access level (`public`, `session`, default = verified + username, since the page gate doesn't run for `/api`).
+- Bearer only: `bearerOnly()` empties the cookies for these calls and no `Set-Cookie` leaves, so there is nothing for CSRF to use. Tokens must be signed (`requireSignature`). Errors are `{error: {message, field?, code?}}`; the app must act on 401 and on the codes `verify`, `username`, `maintenance`. Bodies ≤3 MB, 16 KB for public calls.
+- Google sign-in takes an ID token from the phone; each works once, also after a failed try (the app must ask Google for a new one). Signing in again ends the caller's old session.
+- **Phone notifications**: `registerPhone({token, key})` stores into `pushSubs` like a browser. The payload is AES-256-GCM encrypted with the phone's own key, so Google sees no names or text. Off (501) without `FCM_SERVICE_ACCOUNT`. The app must keep "Missed call" when older news follows, and call `unregisterPhone` when switched off.
+- **Fixed for the website too**: two sign-ups at the same moment made two users for one person, and Google sign-in then failed for good (now unique indexes on `user.email` and `account.providerId+accountId`). They can't be built while duplicates exist: after the deploy, check that both are in Atlas. Unfriending or blocking during a ring stops the callee's devices at once (`stopCall`); a finished ring no longer sends a stray `callover` 44 s later.
+- The test app in `mobile/` uses this API now; the test-only server route is gone.
+- Verified: 2 reviews + E2E on memory DBs, one server per area (sign-in, friends/DMs, rooms/calls/pushes, about 800 checks), older website suites (push, block, account), the built Vercel output, and the test app on an Android 15 emulator (rooms, images, voice). Not verified: real Google tokens, real FCM, a real phone, a deployed function (first call `/api/app/me` on a preview), Atlas.
+
 ### 2026-12-25 — native app, step 1: a test app joins rooms (Claude, via 1 agent)
 
-- `mobile/`: Expo 58 / React Native 0.88 test app (own `package.json` and `bun.lock`, no design). It proved on an Android 15 emulator that a native app can join rooms with the unchanged website: text, replies, reactions, typing, history, images, voice, 3 people. Metro imports `src/lib/chat/*.ts` directly. It needs a test-only server (`.e2e/mobile/`), so it can't use the live site.
+- `mobile/`: Expo 58 / React Native 0.88 test app (own `package.json` and `bun.lock`, no design). It proved on an Android 15 emulator that a native app can join rooms with the unchanged website: text, replies, reactions, typing, history, images, voice, 3 people. Metro imports `src/lib/chat/*.ts` directly. It needs a server with the app API (step 2, not live yet).
 - `peer-connection.ts` works around two react-native-webrtc bugs: description changes aren't queued (both sides changing voice at once stayed silent for good), and one arriving after close crashes the app. `polyfills.ts` must be the first import.
 - Android cuts a hidden app's network after ~5 s and React Native freezes its timers: leave the room and drop the relays on hiding, rejoin on return (1–3 s; without it up to 50 s). A call in the background needs a foreground service.
 - **To do before `room.ts` becomes the real app's**: disable every incoming track until its peer is verified (WebRTC plays tracks before `onPeerStream`); rate gates for react/typing/voice; images as files, not base64; throttle typing; the `blocked` list, ticket refresh, `roomCheckIn`; name fallback for peers without `hello`; guard `createOffer` after close; rejoin when the network returns.

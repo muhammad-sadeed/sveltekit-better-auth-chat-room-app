@@ -1,6 +1,7 @@
 // First match wins: most browsers also name the ones they descend from.
 const APPS: [RegExp, string][] = [
 	[/Electron\//, 'Burble desktop app'],
+	[/^Burble\/\S+ \(/, 'Burble app'], // the native apps: `Burble/<version> (Android 15; <model>)`
 	[/; wv\)/, 'Burble chat bubble'], // the Android app's pop-out; the app itself is Chrome
 	[/Edg(A|iOS)?\//, 'Edge'],
 	[/OPR\/|OPT\//, 'Opera'],

@@ -2,7 +2,7 @@
 export const LEGAL_PAGES = ['/privacy', '/terms'];
 
 /** Change it whenever the text of either page changes in substance. */
-export const LEGAL_UPDATED = '23 December 2026';
+export const LEGAL_UPDATED = '25 December 2026';
 
 /**
  * Owner's decision. Some EU countries let people agree without a parent only from a higher age, up to
