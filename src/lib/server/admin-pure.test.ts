@@ -61,9 +61,12 @@ describe('docJson', () => {
 			token: '[redacted]',
 			key: '[redacted]'
 		});
-		const sub = JSON.parse(docJson({ endpoint: 'https://x', p256dh: 'k', auth: 's', userId: 'u' }));
+		const sub = JSON.parse(
+			docJson({ endpoint: 'https://x', p256dh: 'k', auth: 's', ntfy: 't', userId: 'u' })
+		);
 		expect(sub).toEqual({
 			endpoint: '[redacted]',
+			ntfy: '[redacted]',
 			p256dh: '[redacted]',
 			auth: '[redacted]',
 			userId: 'u'

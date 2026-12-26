@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { request } from 'node:https';
 import { error } from '@sveltejs/kit';
 import { waitUntil } from '@vercel/functions';
 import { ObjectId } from 'mongodb';
@@ -7,7 +9,8 @@ import {
 	APPLE_SIGNIN_KEY,
 	BETTER_AUTH_SECRET,
 	BETTER_AUTH_URL,
-	FCM_SERVICE_ACCOUNT
+	FCM_SERVICE_ACCOUNT,
+	NTFY_TOKEN
 } from '$app/env/private';
 import { dmText } from '#lib/chat/dm.ts';
 import { cleanName } from '#lib/chat/protocol.ts';
@@ -16,6 +19,8 @@ import { fcm } from './fcm.ts';
 import { db, ensureIndexes } from './mongo.ts';
 import {
 	iphone,
+	ntfyFor,
+	ntfyTopic,
 	phone,
 	pushFor,
 	sealPush,
@@ -23,7 +28,8 @@ import {
 	type PushKind,
 	type PushMessage
 } from './push-pure.ts';
-import { cooldown, rateLimit } from './ratelimit.ts';
+import { cooldown, overLimit, rateLimit } from './ratelimit.ts';
+import { pairKey } from './social-pure.ts';
 
 const vapid = vapidKeys(BETTER_AUTH_SECRET);
 /** Browsers subscribe with this (applicationServerKey). */
@@ -34,13 +40,22 @@ const iphones = apns(APNS_KEY || APPLE_SIGNIN_KEY);
 /** How long a sign-in lasts without use (better-auth's session, set in auth.ts, which imports this file). */
 export const SESSION_SEC = 30 * 24 * 3600;
 
-type Browser = { endpoint: string; p256dh: string; auth: string; token?: never; key?: never };
+type Browser = {
+	endpoint: string;
+	p256dh: string;
+	auth: string;
+	token?: never;
+	key?: never;
+	ntfy?: never;
+};
 /** An iPhone's VoIP token (rings CallKit; none until the app has one) and APNs host. */
 type Ios = { voip: string | null; sandbox: boolean };
 /**
  * The native app: its notification token (FCM's, or with `ios` APNs') and the key only it and we have.
  */
-type Phone = { token: string; key: string; ios?: Ios; endpoint?: never };
+type Phone = { token: string; key: string; ios?: Ios; endpoint?: never; ntfy?: never };
+/** The ntfy app, for an iPhone app Apple sends nothing to (signed with a free Apple ID). */
+type Ntfy = { ntfy: string; endpoint?: never; token?: never; key?: never };
 
 /** Browsers and phones that want notifications. Each has one owner: whoever registered there last. */
 export const pushSubs = db.collection<
@@ -51,7 +66,7 @@ export const pushSubs = db.collection<
 		sid: string;
 		/** Last renewed: by a page load, or with its session (see auth.ts). */
 		at: Date;
-	} & (Browser | Phone)
+	} & (Browser | Phone | Ntfy)
 >('pushSubs');
 ensureIndexes(pushSubs, [
 	{ key: { userId: 1, at: -1 } },
@@ -93,7 +108,86 @@ export async function dropPhone(userId: string, token: string) {
 	if (data.success) await pushSubs.deleteOne({ _id: subId(data.data), userId });
 }
 
-async function save(_id: string, sub: Owner & (Browser | Phone)) {
+/** Their ntfy address if they use it. It stays the same, so the ntfy app needs it only once. */
+export async function ntfy({ userId, sid }: Owner, action?: 'on' | 'off' | 'test') {
+	await rateLimit(`push:${userId}`, 60, 600);
+	const topic = ntfyTopic(BETTER_AUTH_SECRET, userId);
+	const _id = subId(topic);
+	if (action === 'on') await save(_id, { userId, sid, ntfy: topic });
+	if (action === 'off') await pushSubs.deleteOne({ _id });
+	if (action === 'test') {
+		await rateLimit(`ntfytest:${userId}`, 10, 24 * 3600);
+		if (!(await sendNtfy(topic, 'test'))) error(503, "ntfy didn't take it. Try again in a bit.");
+	}
+	// It lives as long as the session that looked at it last: that's the phone in use.
+	const { matchedCount } = await pushSubs.updateOne({ _id }, { $set: { sid, at: new Date() } });
+	return matchedCount ? topic : null;
+}
+
+/** Resolves to the HTTP status. `address`: one of ntfy.sh's servers. */
+const postNtfy = (address: string, body: string) =>
+	new Promise<number>((resolve, reject) => {
+		// To the root, as JSON: the topic stays out of the URL.
+		const req = request(
+			{
+				host: address,
+				servername: 'ntfy.sh',
+				method: 'POST',
+				headers: {
+					host: 'ntfy.sh',
+					'content-length': Buffer.byteLength(body),
+					...(NTFY_TOKEN && { authorization: `Bearer ${NTFY_TOKEN}` })
+				},
+				signal: AbortSignal.timeout(5000)
+			},
+			(res) => {
+				res.resume();
+				resolve(res.statusCode ?? 0);
+			}
+		);
+		req.on('error', reject).end(body);
+	});
+
+async function sendNtfy(topic: string, kind: PushKind | 'test') {
+	const body = JSON.stringify({ topic, ...ntfyFor(kind) });
+	let why: string | undefined;
+	try {
+		// One after the other: `fetch` would keep to one address, also when that server drops everyone.
+		for (const { address } of await lookup('ntfy.sh', { all: true, family: 4 })) {
+			try {
+				const status = await postNtfy(address, body);
+				if (status !== 200) console.error('ntfy refused:', status);
+				return status === 200;
+			} catch (e) {
+				why = (e as { code?: string }).code ?? (e as Error).name;
+				if ((e as Error).name === 'AbortError') break; // too slow: it may have arrived
+			}
+		}
+	} catch (e) {
+		why = (e as { code?: string }).code;
+	}
+	console.error('ntfy not reached:', why);
+	return false;
+}
+
+/** For a message: false if they're reading the chat right now, or were told of one less than a minute ago. */
+async function worthTelling(to: string, from: string) {
+	const conv = pairKey(to, from);
+	await new Promise((r) => setTimeout(r, 4000)); // an open chat marks it read by then
+	const friendship = await db
+		.collection<{ _id: string; read?: Record<string, Date> }>('friendships')
+		.findOne({ _id: conv });
+	if (!friendship) return false;
+	const unread = await db.collection('dms').findOne({
+		conv,
+		from,
+		ts: { $gt: friendship.read?.[to] ?? new Date(0) },
+		deleted: { $exists: false }
+	});
+	return !!unread && cooldown(`ntfydm:${to}`, 60);
+}
+
+async function save(_id: string, sub: Owner & (Browser | Phone | Ntfy)) {
 	const ios = (sub as Partial<Phone>).ios;
 	await pushSubs.updateOne(
 		{ _id },
@@ -217,10 +311,17 @@ export async function deliver(
 		return result === 'sent' || result === 'unknown' ? [sub._id] : [];
 	}
 	// Only loaded where there's a browser to notify.
-	const webPush = subs.some((s) => s.token === undefined) ? await import('web-push') : null;
+	const webPush = subs.some((s) => s.endpoint !== undefined) ? await import('web-push') : null;
 	const batch = subs.some((s) => s.token !== undefined && s.ios) ? iphones?.open() : undefined;
 	const got = await Promise.all(
 		subs.map(async (s) => {
+			if (s.ntfy !== undefined) {
+				if (!ntfyFor(kind) || (kind === 'dm' && !(await worthTelling(to, from.id)))) return [];
+				// ntfy.sh takes 250 a day from all of us together. Messages can't use up the calls' share.
+				if (await overLimit(`ntfyday:${kind === 'dm' ? 'dm' : 'rest'}:${to}`, 40, 24 * 3600))
+					return [];
+				return (await sendNtfy(s.ntfy, kind)) ? [s._id] : [];
+			}
 			if (s.token !== undefined) {
 				if (s.ios) return batch ? toIphone(s, s.ios) : [];
 				if (!phones) return [];

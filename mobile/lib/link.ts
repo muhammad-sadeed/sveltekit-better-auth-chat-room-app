@@ -4,9 +4,14 @@ import { Linking } from 'react-native';
 import { returnPath } from '#src/server/after-login.ts';
 import { onLeave } from './session.tsx';
 
-/** The room or chat in a link, `https://…/room/ABC` or `burble://room/ABC`. */
+/** The page in a link: `https://…/room/ABC`, `burble://room/ABC` or `burble:///friends`. */
 const pathOf = (url: string | null | undefined) =>
-	returnPath(url?.replace(/^(https:\/\/[^/]+|burble:\/)/, '').replace(/[?#].*$/, ''));
+	returnPath(
+		url
+			?.replace(/^https:\/\/[^/]+/, '')
+			.replace(/^burble:\/*/, '/')
+			.replace(/[?#].*$/, '')
+	);
 
 /**
  * Once, in the root layout. The router can't open a link while someone is signed out or has no username

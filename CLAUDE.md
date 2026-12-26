@@ -76,6 +76,15 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 
 ## Changelog
 
+### 2026-12-26 — iPhone notifications through the ntfy app (Claude, via 1 agent)
+
+- For the sideloaded iPhone app only (Apple sends nothing to apps signed with a free Apple ID): You → Notifications (`mobile/app/settings/ntfy.tsx`) gives an address to paste into the free ntfy app. App API `ntfy({ action?: 'on' | 'off' | 'test' })`.
+- **ntfy.sh can read what it carries: `ntfyFor` must never name anyone or hold text.** /privacy says so. A tap opens `burble:///` or `burble:///friends`; the ring itself is shown by the app.
+- The address is an HMAC of the user id (always the same, so it's pasted once), stored in `pushSubs` as `ntfy`: it goes with the session that looked at it last.
+- ntfy.sh takes 250 a day from all of us together (`NTFY_TOKEN`, optional, counts per account instead of per shared server address). So: messages at most one a minute and only if still unread after 4 s, 40 messages + 40 others a day per person, 10 tests.
+- One of ntfy's three servers dropped every connection from the dev machine, and `fetch` keeps to one address: `sendNtfy` tries them one by one.
+- Verified: review (5 findings, fixed) + 16 checks with the real ntfy.sh and a memory DB (`.e2e/app-full/ntfy.ts`). Not verified: ntfy on a real iPhone, opening Burble from it, sending from Vercel.
+
 ### 2026-12-26 — native app, steps 3 and 4: the real Android and iPhone app (Claude, via 11 agents)
 
 - `mobile/` is now the app: all of the website except admin, pop-outs and paste/drop. Same package id and signing key as the old Android wrapper (`android/`, no longer built), so it installs as an update; people sign in once more. The home-screen widget is ported, **the floating chat bubble isn't**.
@@ -85,9 +94,11 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rooms: hidden = left, back = rejoined, except in voice (Android foreground service, iPhone audio mode). Wrap system dialogs over a room in `duringDialog()`. Android stops JS timers in the background unless the `BurbleCall` headless task runs (the call service holds it).
 - With notifications on, the system shows messages also while the app is in front, so `notify.ts` shows no toasts then.
 - No entrance animation on anything that can appear while the app starts: Reanimated can leave it invisible (it hid incoming calls).
+- **iPhone tab bar** is Apple's own (`NativeTabs`, Liquid Glass from iOS 26); Android keeps the JS tabs. Pages scroll behind it, and `useSafeAreaInsets().bottom` includes it on tab pages: anything that covers the bar must use `initialWindowMetrics`. `ThemeProvider` passes the app's light/dark choice to iOS.
 - **iPhone**: notifications go straight to Apple (`apns.ts`: VoIP pushes for rings → CallKit, others opened by the extension; the payload is the same sealed one as for Android). Sign in with Apple is on only with a key. `EXPO_PUBLIC_SIDELOAD=1` (the IPA): no notifications, Apple sign-in or extension, since a free Apple ID can't sign those; it has to be signed again every 7 days.
 - Server env, all optional: `APNS_KEY`, `APPLE_SIGNIN_KEY`, `APPLE_TEAM_ID`, `GOOGLE_IOS_CLIENT_ID`. GitHub variables: `EXPO_PUBLIC_FIREBASE_{PROJECT_ID,APP_ID,API_KEY,SENDER_ID}`, `EXPO_PUBLIC_GOOGLE_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`; without them no notifications / no Google button.
-- Verified: 3 reviews; the engines against the website's own room and call code in Chromium (rooms 147 checks, calls 100); server E2E on memory DBs; the full app on an Android 15 emulator with the website on the other side (sign-up, messages, photos, rooms, voice, calls, blocking, dark mode, 720×1280 with large text). Not verified: real phones, Bluetooth, real Google/Firebase/Apple, anything on iOS.
+- Verified: 3 reviews; the engines against the website's own room and call code in Chromium (rooms 147 checks, calls 100); server E2E on memory DBs; the full app on an Android 15 emulator with the website on the other side (sign-up, messages, photos, rooms, voice, calls, blocking, dark mode, 720×1280 with large text). Not verified: real phones, Bluetooth, real Google/Firebase/Apple. iPhone: starts and signs in on an iPhone 11 (iOS 27.2.1, sideloaded); calls, voice and photos there not confirmed yet.
+- Sideloading tools were refused by Apple (-29004) in December 2026. What works: Xcode with a free Apple ID; `.e2e/iphone/install.sh <ipa>` (not in git) signs the IPA with a tiny project's profile and installs it over USB. The profile is renewed by building that project again (`-allowProvisioningUpdates`).
 - Known: ringback on Android plays as media; drafts and unsent messages are lost when the app is killed; no saving or sharing of photos from a chat.
 
 ### 2026-12-25 — fix: someone blocked in voice could keep hearing me (Claude)

@@ -1,6 +1,15 @@
 import { expect, test } from 'bun:test';
 import { createDecipheriv, createECDH, randomBytes } from 'node:crypto';
-import { isPushEndpoint, phone, pushFor, sealPush, vapidKeys, iphone } from './push-pure.ts';
+import {
+	iphone,
+	isPushEndpoint,
+	ntfyFor,
+	ntfyTopic,
+	phone,
+	pushFor,
+	sealPush,
+	vapidKeys
+} from './push-pure.ts';
 
 test('VAPID keys: stable per secret, a matching P-256 pair', () => {
 	const a = vapidKeys('secret-a');
@@ -131,4 +140,16 @@ test('iPhone addresses: hex tokens, a VoIP one or none', () => {
 		expect(iphone.safeParse({ token: t, key, ios: { voip: null, sandbox: true } }).success).toBe(
 			false
 		);
+});
+
+test('ntfy: an address per account that it accepts, and nothing about who or what', () => {
+	const topic = ntfyTopic('secret', 'user1');
+	expect(topic).toMatch(/^burble-[-_A-Za-z0-9]{32}$/);
+	expect(ntfyTopic('secret', 'user1')).toBe(topic);
+	expect(ntfyTopic('secret', 'user2')).not.toBe(topic);
+	expect(ntfyTopic('other', 'user1')).not.toBe(topic);
+	for (const kind of ['dm', 'call', 'missed', 'request', 'accepted', 'test'] as const)
+		expect(ntfyFor(kind)?.click).toMatch(/^burble:\/\/\/(friends)?$/);
+	expect(ntfyFor('dmgone')).toBeNull();
+	expect(ntfyFor('callover')).toBeNull();
 });

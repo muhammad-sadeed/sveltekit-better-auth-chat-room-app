@@ -12,7 +12,8 @@ import {
 	X
 } from 'lucide-react-native';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
-import { FlatList, Pressable, RefreshControl, TextInput, View } from 'react-native';
+import { FlatList, Platform, Pressable, RefreshControl, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ENDED_DAYS, badge } from '#src/chat/dm.ts';
 import { ApiError, call, errorText } from '~/lib/api.ts';
 import { ago } from '~/lib/dm-view.ts';
@@ -60,6 +61,7 @@ type Item =
 
 export default function Friends() {
 	const { c, dark } = useTheme();
+	const { bottom } = useSafeAreaInsets();
 	const me = useMe();
 	const list = useQuery('friends', undefined, { every: 10_000 });
 	const ended = useQuery('recentlyEnded', undefined, { every: 30_000 });
@@ -238,7 +240,7 @@ export default function Friends() {
 				renderItem={render}
 				keyboardShouldPersistTaps="handled"
 				keyboardDismissMode="on-drag"
-				contentContainerStyle={{ paddingBottom: 24 }}
+				contentContainerStyle={{ paddingBottom: (Platform.OS === 'ios' ? bottom : 0) + 24 }}
 				refreshControl={
 					<RefreshControl
 						refreshing={refreshing}

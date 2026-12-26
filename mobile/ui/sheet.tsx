@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from './text.tsx';
 import { radius, useTheme } from './theme.tsx';
 
@@ -20,7 +20,11 @@ export function Sheet({
 	children: ReactNode;
 }) {
 	const { c } = useTheme();
-	const { bottom, top } = useSafeAreaInsets();
+	const insets = useSafeAreaInsets();
+	const { top } = insets;
+	// On an iPhone's tab pages the inset includes the tab bar, which a sheet covers.
+	const bottom =
+		(Platform.OS === 'ios' ? initialWindowMetrics?.insets.bottom : null) ?? insets.bottom;
 	return (
 		<Modal
 			visible={open}

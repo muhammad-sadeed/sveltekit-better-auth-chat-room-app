@@ -139,6 +139,16 @@
 		encrypted with that key, so Apple can't read it, but Apple learns that your phone got something,
 		and when.
 	</p>
+	<p>
+		If you turn on notifications through ntfy in the iPhone app, we make an address for you at
+		ntfy.sh and store it, until you turn them off or sign out, or about 30 days after you last used
+		the app. It's the same address if you turn them on again. We send ntfy only what kind of thing
+		happened ("New message", "Incoming call"), never who it's from or what it says. ntfy learns when
+		that happens, keeps it for some hours, in backups for up to 14 days, and passes it to your phone
+		through Google and Apple.
+		<a href="https://docs.ntfy.sh/privacy/" rel="noopener noreferrer">ntfy's privacy policy</a> covers
+		its app.
+	</p>
 
 	<h2>Who else is involved</h2>
 	<ul>
@@ -158,6 +168,10 @@
 			<strong>Apple,</strong> if you use the iPhone app: it signs you in if you choose Sign in with Apple,
 			and delivers the app's notifications. If you hid your email address, our emails to you pass through
 			Apple's relay.
+		</li>
+		<li>
+			<strong>ntfy,</strong> if you turn it on in the iPhone app: it delivers notifications there, as
+			described above.
 		</li>
 		<li>
 			<strong>ImprovMX</strong> forwards what you send to our contact address to the owner's own inbox,

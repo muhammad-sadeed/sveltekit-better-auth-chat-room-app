@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import {
 	AtSign,
 	Ban,
+	Bell,
 	Bug,
 	Download,
 	FileText,
@@ -14,7 +15,7 @@ import {
 import { useState } from 'react';
 import { Linking, Switch, View } from 'react-native';
 import { errorText } from '~/lib/api.ts';
-import { VERSION } from '~/lib/config.ts';
+import { SIDELOAD, VERSION } from '~/lib/config.ts';
 import { turnOffPush, turnOnPush, usePush } from '~/lib/push.ts';
 import { useUpdate } from '~/lib/update.ts';
 import { useMe, useSession } from '~/lib/session.tsx';
@@ -159,13 +160,22 @@ export default function You() {
 			</Card>
 
 			<Card flush>
-				<Toggle
-					title="Notifications"
-					description={PUSH_TEXT[push.state]}
-					value={push.state === 'on'}
-					disabled={notify.busy !== null || (push.state !== 'on' && push.state !== 'off')}
-					onChange={(on) => void togglePush(on)}
-				/>
+				{SIDELOAD ? (
+					<Row
+						icon={Bell}
+						title="Notifications"
+						subtitle="Through the free ntfy app"
+						onPress={() => router.push('/settings/ntfy')}
+					/>
+				) : (
+					<Toggle
+						title="Notifications"
+						description={PUSH_TEXT[push.state]}
+						value={push.state === 'on'}
+						disabled={notify.busy !== null || (push.state !== 'on' && push.state !== 'off')}
+						onChange={(on) => void togglePush(on)}
+					/>
+				)}
 				{push.state === 'blocked' && (
 					<Row title="Open phone settings" onPress={() => void Linking.openSettings()} />
 				)}

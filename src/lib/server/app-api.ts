@@ -26,7 +26,7 @@ import { auth } from './auth.ts';
 import { MAX_AVATAR } from './avatars.ts';
 import { DB_DOWN, db, isDbDown } from './mongo.ts';
 import { openRoom } from './open-room.ts';
-import { dropPhone, savePhone } from './push.ts';
+import { dropPhone, ntfy, savePhone } from './push.ts';
 import { TOO_MANY, cooldown, overLimit } from './ratelimit.ts';
 import { handleOf } from './social.ts';
 import { safeImage } from './social-pure.ts';
@@ -126,6 +126,7 @@ const appleArg = z.object({
 });
 const roomArg = z.object({ code: z.string().max(300), peerId: z.string().min(1).max(64) });
 // push.ts checks what they hold and rate limits.
+const ntfyArg = z.object({ action: z.enum(['on', 'off', 'test']).optional() });
 const phoneArg = z.object({ token: z.string(), key: z.string(), ios: z.unknown().optional() });
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -351,6 +352,13 @@ const api: Record<string, Entry> = {
 			const phone = parse(phoneArg, arg);
 			const { user, session } = getRequestEvent().locals;
 			await savePhone({ userId: user!.id, sid: session!.id, ...phone });
+		}
+	},
+	ntfy: {
+		run(arg) {
+			const { action } = parse(ntfyArg, arg);
+			const { user, session } = getRequestEvent().locals;
+			return ntfy({ userId: user!.id, sid: session!.id }, action);
 		}
 	},
 	unregisterPhone: {

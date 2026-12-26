@@ -59,6 +59,59 @@ export function sealPush(key: string, payload: string) {
 	return Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64');
 }
 
+/** Someone's address at ntfy.sh: whoever knows it can read and send there, so it can't be guessed. */
+export const ntfyTopic = (secret: string, userId: string) =>
+	`burble-${createHmac('sha256', secret).update(`burble/ntfy/v1:${userId}`).digest('base64url').slice(0, 32)}`;
+
+/**
+ * What ntfy.sh is told: never who or what, since it can read it. The links open the app
+ * (mobile/lib/link.ts). null: nothing to tell.
+ */
+export function ntfyFor(kind: PushKind | 'test') {
+	const friends = 'burble:///friends';
+	switch (kind) {
+		case 'dm':
+			return {
+				title: 'New message',
+				message: 'Open Burble to read it',
+				priority: 4,
+				click: friends
+			};
+		case 'call':
+			return {
+				title: 'Incoming call',
+				message: 'Open Burble to answer',
+				priority: 5,
+				click: 'burble:///'
+			};
+		case 'missed':
+			return {
+				title: 'Missed call',
+				message: 'Open Burble to call back',
+				priority: 3,
+				click: friends
+			};
+		case 'request':
+			return {
+				title: 'New friend request',
+				message: 'Open Burble to see it',
+				priority: 3,
+				click: friends
+			};
+		case 'accepted':
+			return {
+				title: 'Friend request accepted',
+				message: 'Open Burble to say hi',
+				priority: 3,
+				click: friends
+			};
+		case 'test':
+			return { title: 'It works', message: 'Tap to open Burble', priority: 4, click: 'burble:///' };
+		default:
+			return null; // corrections to a notification: these name nobody, so there's nothing to correct
+	}
+}
+
 export type PushKind = 'dm' | 'dmgone' | 'call' | 'missed' | 'callover' | 'request' | 'accepted';
 
 /** What the service worker gets (src/service-worker.ts). `tag`: a newer one replaces the shown one. */

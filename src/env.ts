@@ -16,6 +16,8 @@ export const variables = defineEnvVars({
 	 */
 	APNS_KEY: { schema: (v: string | undefined) => v ?? '' },
 	APPLE_SIGNIN_KEY: { schema: (v: string | undefined) => v ?? '' },
+	/** Optional. ntfy.sh access token: counts our messages per account, not per (shared) server address. */
+	NTFY_TOKEN: { schema: (v: string | undefined) => v?.trim() ?? '' },
 	/** Optional. Apple team id, for apple-app-site-association (links open the iPhone app). Unset: 404. */
 	APPLE_TEAM_ID: { schema: (v: string | undefined) => v?.trim() ?? '' },
 	/** Optional. The iPhone app's Google OAuth client id: its ID tokens are accepted too. */

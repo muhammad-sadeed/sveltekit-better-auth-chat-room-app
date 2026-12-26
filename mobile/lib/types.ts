@@ -148,5 +148,7 @@ export type Api = {
 		null
 	];
 	unregisterPhone: [{ token: string }, null];
+	/** Their address in the ntfy app, or null while it's off. Without `action` it only answers. */
+	ntfy: [{ action?: 'on' | 'off' | 'test' }, string | null];
 };
 export type { DmMessage };

@@ -1,6 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
-import { createContext, use, useCallback, useMemo, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import {
+	createContext,
+	use,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useState,
+	type ReactNode
+} from 'react';
+import { Appearance as Phone, Platform, useColorScheme } from 'react-native';
 
 // The website's colors (src/routes/layout.css), as hex: React Native has no oklch.
 const light = {
@@ -70,6 +78,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 		set(a);
 		SecureStore.setItem(KEY, a);
 	}, []);
+	// What iOS draws itself (tab bar, keyboard, alerts) follows the choice made in the app.
+	useLayoutEffect(() => {
+		if (Platform.OS === 'ios')
+			Phone.setColorScheme(appearance === 'system' ? 'unspecified' : appearance);
+	}, [appearance]);
 	const isDark = (appearance === 'system' ? system : appearance) === 'dark';
 	const value = useMemo(
 		() => ({ c: isDark ? dark : light, dark: isDark, appearance, setAppearance }),
