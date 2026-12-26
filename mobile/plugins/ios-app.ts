@@ -77,7 +77,8 @@ const withEarlyStart: ConfigPlugin = (config) =>
     }
 `
 		);
-		config.modResults.contents = `import BurbleNative\n${contents}`;
+		// `internal`, like Expo's own list of modules: Swift refuses a mix.
+		config.modResults.contents = `internal import BurbleNative\n${contents}`;
 		return config;
 	});
 
