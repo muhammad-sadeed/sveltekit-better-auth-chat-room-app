@@ -1,0 +1,167 @@
+name: Build iPhone app
+
+# The only place the Swift code is compiled for iPhone. Needs no Apple account:
+# - simulator: starts the app once and keeps a screenshot
+# - iphone: an unsigned .ipa for AltStore or Sideloadly, which sign it with the user's own Apple ID
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/build-ios.yml'
+      - 'mobile/app.config.ts'
+      - 'mobile/bun.lock'
+      - 'mobile/ios-extension/**'
+      - 'mobile/modules/burble-native/expo-module.config.json'
+      - 'mobile/modules/burble-native/ios/**'
+      - 'mobile/package.json'
+      - 'mobile/plugins/ios-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.for }}
+    strategy:
+      fail-fast: false # a simulator that doesn't start is no reason to have no .ipa
+      matrix:
+        include:
+          - for: simulator
+            platform: iOS Simulator
+            products: Release-iphonesimulator
+            # Signed "to run locally": without entitlements the Keychain refuses the app.
+            signing: CODE_SIGN_IDENTITY=-
+            # Nothing here may reach the live site.
+            server: http://localhost:9
+          - for: iphone
+            platform: iOS
+            products: Release-iphoneos
+            signing: CODE_SIGNING_ALLOWED=NO
+            # Leaves out what a free Apple ID can't sign (mobile/lib/config.ts).
+            sideload: '1'
+    # Xcode 26.6; Expo's prebuilt modules need at least 26.4 (Swift 6.3).
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      OUT: ${{ github.workspace }}/ios-out
+      EXPO_NO_TELEMETRY: '1'
+      APP: build/Build/Products/${{ matrix.products }}/Burble.app
+      EXPO_PUBLIC_SERVER: ${{ matrix.server }} # empty: the live site
+      EXPO_PUBLIC_SIDELOAD: ${{ matrix.sideload }}
+      # Public, built into the app. Without it there's no "Continue with Google".
+      EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@v2
+
+      # The website's packages: the app and the notification test below use its code.
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun install --frozen-lockfile
+        working-directory: mobile
+      - run: mkdir -p "$OUT"
+
+      - name: Swift opens the server's notifications
+        if: matrix.for == 'simulator'
+        run: bun test ./mobile/ios-extension/push.test.ts
+
+      - name: Generate the Xcode project
+        working-directory: mobile
+        run: bunx expo prebuild --platform ios --no-install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            mobile/ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/bun.lock', 'mobile/modules/burble-native/ios/*.podspec') }}
+          restore-keys: pods-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install pods
+        working-directory: mobile/ios
+        run: pod install
+
+      - name: Build
+        working-directory: mobile/ios
+        run: |
+          if ! xcodebuild build \
+            -workspace Burble.xcworkspace -scheme Burble -configuration Release \
+            -destination 'generic/platform=${{ matrix.platform }}' -derivedDataPath build \
+            ARCHS=arm64 ${{ matrix.signing }} COMPILER_INDEX_STORE_ENABLE=NO \
+            > "$OUT/xcodebuild.log" 2>&1
+          then
+            {
+              echo '### Build errors'
+              echo '```'
+              # Without duplicates, with the lines that explain them.
+              grep -E -A4 '(error:|^ld: |^Undefined symbols|The following build commands failed)' \
+                "$OUT/xcodebuild.log" | sed "s#$GITHUB_WORKSPACE/##g" | awk '!seen[$0]++' | head -200
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            grep -E '^/.*error:' "$OUT/xcodebuild.log" | sort -u | head -20 |
+              sed -E "s#^$GITHUB_WORKSPACE/([^:]+):([0-9]+):[0-9]+: (.*)#::error file=\1,line=\2::\3#"
+            exit 1
+          fi
+          grep -E '(burble-native|ios-extension).*warning:' "$OUT/xcodebuild.log" | sort -u || true
+          test -f "$APP/main.jsbundle"
+          # The notification extension: in every build but the sideloaded one.
+          if [ -n "$EXPO_PUBLIC_SIDELOAD" ]; then
+            test ! -e "$APP/PlugIns/BurbleNotifications.appex"
+          else
+            test -d "$APP/PlugIns/BurbleNotifications.appex"
+          fi
+
+      - name: Pack the .ipa
+        if: matrix.for == 'iphone'
+        working-directory: mobile/ios
+        run: |
+          test "$(lipo -archs "$APP/Burble")" = arm64
+          version=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry "Burble-$version.ipa" Payload)
+          ls -lh ipa/*.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.for == 'iphone'
+        with:
+          name: iphone-ipa
+          path: mobile/ios/ipa/*.ipa
+          if-no-files-found: error
+
+      - name: Start it in a simulator
+        if: matrix.for == 'simulator'
+        working-directory: mobile/ios
+        run: |
+          device=$(xcrun simctl list devices available -j |
+            jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          echo "Simulator: $device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$APP"
+          pid=$(xcrun simctl launch "$device" com.muhammadsadeed.p2pchat | awk '{print $NF}')
+          sleep 30
+          # A simulator's apps are processes of the Mac.
+          alive=yes
+          kill -0 "$pid" || alive=no
+          xcrun simctl io "$device" screenshot "$OUT/screenshot.png" || true
+          xcrun simctl spawn "$device" log show --last 2m --style compact \
+            --predicate 'process == "Burble"' > "$OUT/app.log" || true
+          cp ~/Library/Logs/DiagnosticReports/Burble* "$OUT/" 2>/dev/null || true
+          if [ "$alive" = no ]; then
+            echo '::error::The app stopped within 30 seconds. See app.log and the .ips crash report in the artifact.'
+            grep -iE 'fatal|exception|error' "$OUT/app.log" | tail -40 || true
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-${{ matrix.for }}
+          path: ios-out
+          if-no-files-found: ignore

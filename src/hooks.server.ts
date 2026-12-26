@@ -142,6 +142,8 @@ const OPEN_REMOTE = new Set([
 	'signOut',
 	'signIn',
 	'signInWithGoogle',
+	'signInWithApple',
+	'appInfo',
 	'verifyEmail',
 	'resendCode',
 	'requestReset',

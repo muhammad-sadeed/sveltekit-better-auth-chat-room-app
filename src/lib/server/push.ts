@@ -2,25 +2,45 @@ import { createHash } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { waitUntil } from '@vercel/functions';
 import { ObjectId } from 'mongodb';
-import { BETTER_AUTH_SECRET, BETTER_AUTH_URL, FCM_SERVICE_ACCOUNT } from '$app/env/private';
+import {
+	APNS_KEY,
+	APPLE_SIGNIN_KEY,
+	BETTER_AUTH_SECRET,
+	BETTER_AUTH_URL,
+	FCM_SERVICE_ACCOUNT
+} from '$app/env/private';
 import { dmText } from '#lib/chat/dm.ts';
 import { cleanName } from '#lib/chat/protocol.ts';
+import { apns } from './apns.ts';
 import { fcm } from './fcm.ts';
 import { db, ensureIndexes } from './mongo.ts';
-import { phone, pushFor, sealPush, vapidKeys, type PushKind } from './push-pure.ts';
+import {
+	iphone,
+	phone,
+	pushFor,
+	sealPush,
+	vapidKeys,
+	type PushKind,
+	type PushMessage
+} from './push-pure.ts';
 import { cooldown, rateLimit } from './ratelimit.ts';
 
 const vapid = vapidKeys(BETTER_AUTH_SECRET);
 /** Browsers subscribe with this (applicationServerKey). */
 export const pushKey = vapid.publicKey;
 const phones = fcm(FCM_SERVICE_ACCOUNT);
+const iphones = apns(APNS_KEY || APPLE_SIGNIN_KEY);
 
 /** How long a sign-in lasts without use (better-auth's session, set in auth.ts, which imports this file). */
 export const SESSION_SEC = 30 * 24 * 3600;
 
 type Browser = { endpoint: string; p256dh: string; auth: string; token?: never; key?: never };
-/** The native app: its FCM registration token and the key only it and we have. */
-type Phone = { token: string; key: string; endpoint?: never };
+/** An iPhone's VoIP token (rings CallKit; none until the app has one) and APNs host. */
+type Ios = { voip: string | null; sandbox: boolean };
+/**
+ * The native app: its notification token (FCM's, or with `ios` APNs') and the key only it and we have.
+ */
+type Phone = { token: string; key: string; ios?: Ios; endpoint?: never };
 
 /** Browsers and phones that want notifications. Each has one owner: whoever registered there last. */
 export const pushSubs = db.collection<
@@ -36,6 +56,7 @@ export const pushSubs = db.collection<
 ensureIndexes(pushSubs, [
 	{ key: { userId: 1, at: -1 } },
 	{ key: { sid: 1 } },
+	{ key: { 'ios.voip': 1 }, sparse: true },
 	// Sessions expire this long after they were last extended, without telling anyone.
 	{ key: { at: 1 }, expireAfterSeconds: SESSION_SEC }
 ]);
@@ -49,16 +70,18 @@ export async function savePushSub(sub: Owner & { endpoint: string; p256dh: strin
 	await save(subId(sub.endpoint), sub);
 }
 
-/** Throws 501 without FCM, 429, or 400 for a token or key that can't be one. */
+/** Throws 501 when that phone system isn't set up, 429, or 400 for values that can't be tokens or a key. */
 export async function savePhone({
 	userId,
 	sid,
 	token,
-	key
-}: Owner & { token: string; key: string }) {
-	if (!phones) error(501, "Notifications aren't set up");
+	key,
+	ios
+}: Owner & { token: string; key: string; ios?: unknown }) {
+	const apple = ios !== undefined;
+	if (!(apple ? iphones : phones)) error(501, "Notifications aren't set up");
 	await rateLimit(`push:${userId}`, 60, 600);
-	const data = phone.safeParse({ token, key });
+	const data = apple ? iphone.safeParse({ token, key, ios }) : phone.safeParse({ token, key });
 	if (!data.success) error(400, "This phone's notification address isn't valid");
 	await save(subId(data.data.token), { userId, sid, ...data.data });
 }
@@ -71,7 +94,14 @@ export async function dropPhone(userId: string, token: string) {
 }
 
 async function save(_id: string, sub: Owner & (Browser | Phone)) {
-	await pushSubs.updateOne({ _id }, { $set: { ...sub, at: new Date() } }, { upsert: true });
+	const ios = (sub as Partial<Phone>).ios;
+	await pushSubs.updateOne(
+		{ _id },
+		{ $set: { ...sub, at: new Date() }, ...(!ios && { $unset: { ios: '' } }) },
+		{ upsert: true }
+	);
+	// An iPhone that got a new APNs token keeps its VoIP one: it must not ring once per old entry.
+	if (ios?.voip) await pushSubs.deleteMany({ 'ios.voip': ios.voip, _id: { $ne: _id } });
 	const old = await pushSubs
 		.find({ userId: sub.userId }, { projection: { _id: 1 } })
 		.sort({ at: -1 })
@@ -165,11 +195,34 @@ export async function deliver(
 		{ name: cleanName(from.name), username: profile.username },
 		text
 	);
+	/** Straight to Apple. A ring in CallKit needs no `callover`: it asks `callState` itself. */
+	async function toIphone(sub: (typeof subs)[number] & Phone, ios: Ios) {
+		if (kind === 'callover' && ios.voip) return [];
+		const data = sealPush(sub.key, JSON.stringify({ ...message, at, kind }));
+		const to = { sandbox: ios.sandbox, data, ttl, urgency };
+		if (kind === 'call' && ios.voip) {
+			const rung = await batch!.send(ios.voip, { ...to, voip: true });
+			if (rung !== 'gone') return rung === 'failed' ? [] : [sub._id];
+			// The ring arrives as a notification instead.
+			await pushSubs.updateOne({ _id: sub._id }, { $set: { 'ios.voip': null } });
+		}
+		const { tag, silent } = message as PushMessage;
+		const result = await batch!.send(sub.token, {
+			...to,
+			tag,
+			silent: silent || kind === 'callover',
+			key: sub.key
+		});
+		if (result === 'gone') await pushSubs.deleteOne({ _id: sub._id });
+		return result === 'sent' || result === 'unknown' ? [sub._id] : [];
+	}
 	// Only loaded where there's a browser to notify.
 	const webPush = subs.some((s) => s.token === undefined) ? await import('web-push') : null;
+	const batch = subs.some((s) => s.token !== undefined && s.ios) ? iphones?.open() : undefined;
 	const got = await Promise.all(
 		subs.map(async (s) => {
 			if (s.token !== undefined) {
+				if (s.ios) return batch ? toIphone(s, s.ios) : [];
 				if (!phones) return [];
 				const data = sealPush(s.key, JSON.stringify({ ...message, at, kind }));
 				const result = await phones.send(s.token, data, { ttl, urgency });
@@ -199,6 +252,6 @@ export async function deliver(
 			}
 			return [s._id];
 		})
-	);
+	).finally(() => batch?.close());
 	return got.flat();
 }

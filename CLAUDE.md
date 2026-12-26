@@ -14,15 +14,17 @@ Authenticated peer-to-peer chat rooms. Server handles auth + room codes only; me
 
 Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lockfile; `mobile/` is its own package with its own).
 
-| Task         | Command                                                               |
-| ------------ | --------------------------------------------------------------------- |
-| Dev server   | `bun run dev`                                                         |
-| Typecheck    | `bun run check` (must be 0 errors)                                    |
-| Unit tests   | `bun run test` (`bun test src`, files `*.test.ts`)                    |
-| Lint         | `bun run lint`                                                        |
-| Build        | `bun run build` — needs Node 22 or 24 (adapter-vercel rejects others) |
-| Desktop dev  | `bun run electron:dev`                                                |
-| Desktop dist | `bun run electron:dist` / `electron:dist:win`                         |
+| Task         | Command                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------ |
+| Dev server   | `bun run dev`                                                                                                |
+| Typecheck    | `bun run check` (must be 0 errors)                                                                           |
+| Unit tests   | `bun run test` (`bun test src`, files `*.test.ts`)                                                           |
+| Lint         | `bun run lint`                                                                                               |
+| Build        | `bun run build` — needs Node 22 or 24 (adapter-vercel rejects others)                                        |
+| Desktop dev  | `bun run electron:dev`                                                                                       |
+| Desktop dist | `bun run electron:dist` / `electron:dist:win`                                                                |
+| App          | in `mobile/`: `bun run check`, `bun run prebuild` (then Gradle in `mobile/android`); tests `bun test mobile` |
+| App builds   | GitHub: `build-android.yml` (APK), `build-ios.yml` (unsigned IPA to sideload, simulator check)               |
 
 ## Layout
 
@@ -39,7 +41,8 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - `src/lib/sounds.ts` — `play(name)`, `ring(kind)` (returns stop), on/off setting; `src/lib/chat/speaking.ts` — who is talking
 - `src/lib/server/ratelimit.ts` — Mongo-backed fixed-window `rateLimit(key, max, windowSec)` (throws 429); shared across serverless instances
 - `src/env.ts` — env var declarations (`MONGODB_URI`, `BETTER_AUTH_*`, `GOOGLE_*`, `TURN_*`, `FCM_SERVICE_ACCOUNT`)
-- `mobile/` — native app (Expo), so far only a test app; imports `src/lib/chat/*.ts`
+- `mobile/` — the native Android and iPhone app (Expo): `app/` screens (file routes), `ui/`, `lib/` (`api.ts`, `session.tsx`, `query.ts`, `room.ts`, `call-engine.ts`, `push.ts`), `modules/burble-native` (Kotlin and Swift: notifications, rings, calls in the background), `plugins/` (changes the generated projects), `ios-extension/`. `#src/*` imports from `src/lib`, `~/*` from `mobile/`
+- `src/lib/server/{apns,apple,app-info}.ts` — iPhone notifications, Sign in with Apple, "is the app too old"
 - `src/lib/server/app-api{,-pure}.ts` + `src/routes/api/app/[name]` — what the native app calls: `POST /api/app/<name>`, bearer token, JSON (function table in `app-api.ts`)
 - `src/lib/server/fcm.ts` — notifications to the native Android app; `server/open-room.ts` — what a room needs, shared by the page and the app
 - `electron/main.mjs` + `preload.cjs` — window, always-on-top, auto-updater; `window.desktop` typed in `src/app.d.ts`
@@ -72,6 +75,20 @@ Package manager is **bun** (CI uses `bun install`; keep `bun.lock` the only lock
 - Rotating `BETTER_AUTH_SECRET` changes room keys and the ticket key (peers on old/new deploys can't talk until reload).
 
 ## Changelog
+
+### 2026-12-26 — native app, steps 3 and 4: the real Android and iPhone app (Claude, via 11 agents)
+
+- `mobile/` is now the app: all of the website except admin, pop-outs and paste/drop. Same package id and signing key as the old Android wrapper (`android/`, no longer built), so it installs as an update; people sign in once more. The home-screen widget is ported, **the floating chat bubble isn't**.
+- `mobile/lib/types.ts` is the app API's types written by hand: change it with `app-api.ts`. `MIN_APP_VERSION` (`server/app-info.ts`): raise it when a server change breaks older apps; they show "Update Burble".
+- **A link must never act**, only open a screen: answering a ring is an event from the phone's own ring screen (`addListener('answer')`), or any link could open the microphone.
+- `sendDm` takes an optional `cid` (unique per chat and sender): a repeat returns the first result. The app keeps it across retries.
+- Rooms: hidden = left, back = rejoined, except in voice (Android foreground service, iPhone audio mode). Wrap system dialogs over a room in `duringDialog()`. Android stops JS timers in the background unless the `BurbleCall` headless task runs (the call service holds it).
+- With notifications on, the system shows messages also while the app is in front, so `notify.ts` shows no toasts then.
+- No entrance animation on anything that can appear while the app starts: Reanimated can leave it invisible (it hid incoming calls).
+- **iPhone**: notifications go straight to Apple (`apns.ts`: VoIP pushes for rings → CallKit, others opened by the extension; the payload is the same sealed one as for Android). Sign in with Apple is on only with a key. `EXPO_PUBLIC_SIDELOAD=1` (the IPA): no notifications, Apple sign-in or extension, since a free Apple ID can't sign those; it has to be signed again every 7 days.
+- Server env, all optional: `APNS_KEY`, `APPLE_SIGNIN_KEY`, `APPLE_TEAM_ID`, `GOOGLE_IOS_CLIENT_ID`. GitHub variables: `EXPO_PUBLIC_FIREBASE_{PROJECT_ID,APP_ID,API_KEY,SENDER_ID}`, `EXPO_PUBLIC_GOOGLE_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`; without them no notifications / no Google button.
+- Verified: 3 reviews; the engines against the website's own room and call code in Chromium (rooms 147 checks, calls 100); server E2E on memory DBs; the full app on an Android 15 emulator with the website on the other side (sign-up, messages, photos, rooms, voice, calls, blocking, dark mode, 720×1280 with large text). Not verified: real phones, Bluetooth, real Google/Firebase/Apple, anything on iOS.
+- Known: ringback on Android plays as media; drafts and unsent messages are lost when the app is killed; no saving or sharing of photos from a chat.
 
 ### 2026-12-25 — fix: someone blocked in voice could keep hearing me (Claude)
 

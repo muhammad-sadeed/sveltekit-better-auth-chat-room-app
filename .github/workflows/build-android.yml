@@ -14,10 +14,27 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: android
+        working-directory: mobile
+    env:
+      # Public ids, built into the app. Without the Firebase ones it has no notifications, without the
+      # Google one no "Continue with Google".
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID }}
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY }}
+      EXPO_PUBLIC_FIREBASE_SENDER_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_SENDER_ID }}
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
+      EXPO_NO_TELEMETRY: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -40,8 +57,19 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - name: Check Firebase ids
+        if: ${{ github.ref_type == 'tag' && vars.EXPO_PUBLIC_FIREBASE_APP_ID == '' }}
+        run: echo "::warning::EXPO_PUBLIC_FIREBASE_* variables missing - this release has no notifications."
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate the Android project
+        run: bunx expo prebuild --platform android --no-install
+
       # Release builds must be signed with the same key every time (Android refuses
       # updates signed with a different key, and the site's assetlinks.json pins it).
+      # After the dependencies have run their own code, and only for Gradle: none of them needs the key.
       - name: Decode signing keystore
         id: signing
         env:
@@ -61,15 +89,16 @@ jobs:
           fi
           keystore="$RUNNER_TEMP/release.jks"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          {
-            echo "ANDROID_KEYSTORE_FILE=$keystore"
-            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
-            echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD"
-          } >> "$GITHUB_ENV"
+          echo "keystore=$keystore" >> "$GITHUB_OUTPUT"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ steps.signing.outputs.keystore }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
 
       - name: Rename APK
@@ -78,7 +107,7 @@ jobs:
           suffix=""
           if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then suffix="-debug-signed"; fi
           name="Burble-${{ steps.version.outputs.version }}$suffix.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$name"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$name"
           echo "path=$RUNNER_TEMP/$name" >> "$GITHUB_OUTPUT"
 
       - name: Remove keystore

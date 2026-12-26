@@ -1,4 +1,10 @@
 {
 	"extends": "expo/tsconfig.base",
-	"compilerOptions": { "strict": true, "allowImportingTsExtensions": true, "noEmit": true }
+	"compilerOptions": {
+		"strict": true,
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"paths": { "#src/*": ["../src/lib/*"], "~/*": ["./*"] }
+	},
+	"exclude": ["android", "ios", "node_modules"]
 }

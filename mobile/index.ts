@@ -1,5 +1,2 @@
-import './polyfills.ts';
-import { registerRootComponent } from 'expo';
-import App from './App.tsx';
-
-registerRootComponent(App);
+import './lib/polyfills.ts';
+import 'expo-router/entry';

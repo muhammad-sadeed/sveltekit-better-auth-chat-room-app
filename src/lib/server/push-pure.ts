@@ -34,7 +34,7 @@ export function isPushEndpoint(s: string) {
 	return u.protocol === 'https:' && !u.port && !u.username && !u.password && HOSTS.test(u.hostname);
 }
 
-/** What the native app registers: FCM's registration token, and 32 random bytes it made (base64url). */
+/** What the Android app registers: FCM's registration token, and 32 random bytes it made (base64url). */
 export const phone = z.object({
 	token: z
 		.string()
@@ -43,7 +43,15 @@ export const phone = z.object({
 	key: z.string().regex(/^[\w-]{43}$/)
 });
 
-/** A notification only the phone can read (Google carries it): base64 of iv(12), AES-256-GCM, tag(16). */
+const hex = z.string().regex(/^[0-9a-fA-F]{64,200}$/);
+
+/** The iPhone app: APNs device token and VoIP token (hex), and which of Apple's two hosts takes them. */
+export const iphone = phone.extend({
+	token: hex,
+	ios: z.object({ voip: hex.nullable(), sandbox: z.boolean() })
+});
+
+/** A notification only the phone can read (Google or Apple carries it): base64 of iv(12), AES-256-GCM, tag(16). */
 export function sealPush(key: string, payload: string) {
 	const iv = randomBytes(12); // never twice with the same key
 	const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64url'), iv);

@@ -1,0 +1,9 @@
+{
+	"platforms": ["apple", "android"],
+	"apple": {
+		"modules": ["BurbleNativeModule"],
+		"appDelegateSubscribers": ["BurbleAppDelegate"],
+		"reactDelegateHandlers": ["BurbleReactDelegateHandler"]
+	},
+	"android": { "modules": ["com.muhammadsadeed.p2pchat.core.BurbleNativeModule"] }
+}

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createDecipheriv, createECDH, randomBytes } from 'node:crypto';
-import { isPushEndpoint, phone, pushFor, sealPush, vapidKeys } from './push-pure.ts';
+import { isPushEndpoint, phone, pushFor, sealPush, vapidKeys, iphone } from './push-pure.ts';
 
 test('VAPID keys: stable per secret, a matching P-256 pair', () => {
 	const a = vapidKeys('secret-a');
@@ -111,4 +111,24 @@ test('phone registration: an FCM token and a 32-byte key', () => {
 		{ token: { $ne: null }, key }
 	])
 		expect(phone.safeParse(bad).success).toBe(false);
+});
+
+test('iPhone addresses: hex tokens, a VoIP one or none', () => {
+	const token = 'ab'.repeat(32);
+	const key = 'k'.repeat(43);
+	const ok = (v: object) => iphone.safeParse({ token, key, ios: v }).success;
+	expect(ok({ voip: null, sandbox: false })).toBe(true);
+	expect(ok({ voip: 'CD'.repeat(32), sandbox: true })).toBe(true);
+	for (const bad of [
+		{},
+		{ voip: null },
+		{ voip: '', sandbox: true },
+		{ voip: 'zz'.repeat(32), sandbox: true },
+		{ voip: token + '/..', sandbox: true }
+	])
+		expect(ok(bad)).toBe(false);
+	for (const t of ['../3/device', 'abc', 'a'.repeat(201)])
+		expect(iphone.safeParse({ token: t, key, ios: { voip: null, sandbox: true } }).success).toBe(
+			false
+		);
 });

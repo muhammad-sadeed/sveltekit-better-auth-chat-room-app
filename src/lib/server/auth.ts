@@ -6,6 +6,8 @@ import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { getRequestEvent } from '$app/server';
 import { dev } from '$app/env';
 import { db, ensureIndexes } from './mongo.ts';
+import { APP_ID } from './apns.ts';
+import { apple } from './apple.ts';
 import { sendEmail } from './email.ts';
 import { dropHandoffs } from './handoffs.ts';
 import { SESSION_SEC, pushSubs } from './push.ts';
@@ -15,7 +17,8 @@ import {
 	BETTER_AUTH_URL,
 	BETTER_AUTH_SECRET,
 	GOOGLE_CLIENT_ID,
-	GOOGLE_CLIENT_SECRET
+	GOOGLE_CLIENT_SECRET,
+	GOOGLE_IOS_CLIENT_ID
 } from '$app/env/private';
 
 // Everything else goes only through our remote functions (rate limits, verify binding, confirmations):
@@ -71,9 +74,14 @@ export const auth = betterAuth({
 	},
 	socialProviders: {
 		google: {
-			clientId: GOOGLE_CLIENT_ID as string,
+			// ID tokens for any of these are accepted; the website's own sign-in uses the first.
+			clientId: GOOGLE_IOS_CLIENT_ID
+				? [GOOGLE_CLIENT_ID as string, GOOGLE_IOS_CLIENT_ID]
+				: (GOOGLE_CLIENT_ID as string),
 			clientSecret: GOOGLE_CLIENT_SECRET as string
-		}
+		},
+		// Only the iPhone app's ID tokens (app-api.ts): the website has no Apple button, so no client secret.
+		...(apple && { apple: { clientId: APP_ID, appBundleIdentifier: APP_ID } })
 	},
 	emailAndPassword: {
 		enabled: true,

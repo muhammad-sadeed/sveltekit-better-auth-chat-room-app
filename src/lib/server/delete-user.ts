@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import { apple } from './apple.ts';
 import { auth } from './auth.ts';
 import { dropHandoffs } from './handoffs.ts';
 import { client, db } from './mongo.ts';
@@ -28,6 +29,10 @@ export async function deleteUserFully(id: string) {
 			})
 		]);
 	await data();
+	const appleAccounts = await db
+		.collection('account')
+		.find({ userId: _id, providerId: 'apple', refreshToken: { $type: 'string' } })
+		.toArray();
 	// Sign-in methods, username and account in one step: any one of them missing locks the person out.
 	await client.withSession((session) =>
 		session.withTransaction(
@@ -48,6 +53,9 @@ export async function deleteUserFully(id: string) {
 			{ readPreference: 'primary', timeoutMS: 15_000 } // the client's primaryPreferred isn't allowed here
 		)
 	);
+	// Apple's rule: a deleted account ends the app's access to the Apple ID. A failure is only logged.
+	if (appleAccounts.length && !apple) console.error('Sign in with Apple is off, not revoked:', id);
+	await Promise.all(appleAccounts.map((a) => apple?.revoke(a.refreshToken)));
 	// The account is gone, and its sessions with it (they need the user): a failure here is only logged.
 	try {
 		await (await auth.$context).internalAdapter.deleteUserSessions(id);

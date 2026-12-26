@@ -10,6 +10,16 @@ export const variables = defineEnvVars({
 	TURN_SECRET: {},
 	/** Optional. Firebase service account JSON, for the native app's notifications. Unset: phones can't register. */
 	FCM_SERVICE_ACCOUNT: { schema: (v: string | undefined) => v ?? '' },
+	/**
+	 * Optional. `{"keyId","teamId","key"}` (the .p8 file's text) for iPhone notifications and for Sign in
+	 * with Apple. One key may be enabled for both: either variable stands in for the other when unset.
+	 */
+	APNS_KEY: { schema: (v: string | undefined) => v ?? '' },
+	APPLE_SIGNIN_KEY: { schema: (v: string | undefined) => v ?? '' },
+	/** Optional. Apple team id, for apple-app-site-association (links open the iPhone app). Unset: 404. */
+	APPLE_TEAM_ID: { schema: (v: string | undefined) => v?.trim() ?? '' },
+	/** Optional. The iPhone app's Google OAuth client id: its ID tokens are accepted too. */
+	GOOGLE_IOS_CLIENT_ID: { schema: (v: string | undefined) => v?.trim() ?? '' },
 	/** Optional. Resend API key + sender (e.g. `Burble <no-reply@name.runs-on.dev>`). Unset: dev logs codes, prod sign-up fails. */
 	/** Optional (sendEmail logs codes in dev, fails sign-up in prod without them). Unset in CI/previews. */
 	RESEND_API_KEY: { schema: (v: string | undefined) => v ?? '' },

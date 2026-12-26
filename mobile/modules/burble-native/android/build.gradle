@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.library'
+    id 'expo-module-gradle-plugin'
+}
+
+group = 'com.muhammadsadeed.p2pchat'
+version = '1.0.0'
+
+android {
+    namespace 'com.muhammadsadeed.p2pchat.core'
+    defaultConfig {
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+}
+
+dependencies {
+    // Provided by the app; here for HeadlessJsTaskContext.
+    compileOnly 'com.facebook.react:react-android'
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'com.google.firebase:firebase-messaging:26.0.3'
+    implementation 'androidx.credentials:credentials:1.6.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+    testImplementation 'junit:junit:4.13.2'
+}

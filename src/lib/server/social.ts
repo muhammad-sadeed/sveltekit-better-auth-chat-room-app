@@ -59,6 +59,8 @@ export type Dm = {
 	changedAt?: Date;
 	/** Of an ended chat (hideChat). TTL-deleted. */
 	expiresAt?: Date;
+	/** The sender's own id for it, so that sending it again stores nothing (sendDm). */
+	cid?: string;
 };
 export const dms = db.collection<Dm>('dms');
 /** How someone was called when a friendship ended or a block was made. Later renames are none of the other's business. */
@@ -118,7 +120,12 @@ export const indexes = Promise.all([
 			key: { conv: 1, changedAt: -1 },
 			partialFilterExpression: { changedAt: { $exists: true } }
 		},
-		{ key: { expiresAt: 1 }, expireAfterSeconds: 0, sparse: true }
+		{ key: { expiresAt: 1 }, expireAfterSeconds: 0, sparse: true },
+		{
+			key: { conv: 1, from: 1, cid: 1 },
+			unique: true,
+			partialFilterExpression: { cid: { $exists: true } }
+		}
 	]),
 	ensureIndexes(endedChats, [
 		{ key: { users: 1, at: -1 } },
@@ -344,7 +351,8 @@ export async function hideChat(conv: string) {
 		await Promise.all([
 			dms.updateMany(
 				{ conv, ts: { $lte: now } },
-				{ $set, $unset: { re: '', reactions: '', changedAt: '' } }
+				// `cid` too: one used again by new friends would clash here and stop the move.
+				{ $set, $unset: { re: '', reactions: '', changedAt: '', cid: '' } }
 			),
 			dmPhotos.updateMany({ conv, createdAt: { $lte: now } }, { $set })
 		]);

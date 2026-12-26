@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_title">Burble</string>
+    <string name="widget_description">Start a new chat room or join one with a code.</string>
+    <string name="widget_new_room">New room</string>
+    <string name="widget_join_room">Join room</string>
+
+    <string name="channel_messages">Messages</string>
+    <string name="channel_calls">Calls</string>
+    <string name="channel_missed">Missed calls</string>
+    <string name="channel_friends">Friend requests</string>
+    <string name="channel_ongoing">Ongoing call</string>
+
+    <string name="ring_text">Burble voice call</string>
+    <string name="ring_calling">is calling</string>
+    <string name="ring_answer">Answer</string>
+    <string name="ring_decline">Decline</string>
+    <string name="call_text">Tap to return to the call</string>
+    <string name="room_text">You\'re in voice. Tap to return to the room</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_leave">Leave voice</string>
+</resources>
