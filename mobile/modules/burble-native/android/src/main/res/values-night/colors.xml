@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_background">#1A1A1A</color>
+    <color name="widget_text">#FAFAFA</color>
+    <color name="widget_button_primary">#FAFAFA</color>
+    <color name="widget_button_primary_text">#0A0A0A</color>
+    <color name="widget_button_secondary">#2E2E2E</color>
+    <color name="widget_button_secondary_text">#FAFAFA</color>
+</resources>

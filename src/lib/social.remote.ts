@@ -631,11 +631,29 @@ export const sendDm = command(
 			username,
 			text: z.string().trim().max(MAX_DM).default(''),
 			re: messageId.optional(),
+			/** Kept across retries by the sender (the app). */
+			cid: z
+				.string()
+				.regex(/^[\w-]{8,64}$/)
+				.optional(),
 			photo: z.object({ file: z.file().max(MAX_GIF), w: dim, h: dim }).optional()
 		})
 		.refine((m) => !!m.text !== !!m.photo, 'Send a message or a photo'),
-	async ({ username: name, text, re, photo }) => {
+	async ({ username: name, text, re, cid, photo }) => {
 		const user = requireUser();
+		/** What the first send of this `cid` answered, if there was one. */
+		const sentBefore = async () => {
+			const other = cid && (await idOf(name));
+			if (!other || !(await areFriends(user.id, other))) return null;
+			const first = await dms.findOne(
+				{ conv: pairKey(user.id, other), from: user.id, cid },
+				{ projection: { photo: 1 } }
+			);
+			return first && { inbox: await quietly(inboxOf(user.id, other)), photo: first.photo?.id };
+		};
+		// A retry after a lost answer: nothing stored, pushed or counted a second time.
+		const before = await sentBefore();
+		if (before) return before;
 		await rateLimit(`dm:${user.id}`, 30, 60);
 		await rateLimit(`dmday:${user.id}`, 2000, 24 * 3600); // bounds what one account can store
 		if (photo) {
@@ -656,18 +674,26 @@ export const sendDm = command(
 			error(507, "Photos can't be sent right now");
 		const _id = new ObjectId();
 		const photoId = photo && randomBytes(16).toString('hex');
-		await storeDm(
-			{
-				_id,
-				conv,
-				from: user.id,
-				text,
-				ts: new Date(),
-				...(target && { re: target._id }),
-				...(photo && { photo: { id: photoId, w: photo.w, h: photo.h } })
-			},
-			upload
-		);
+		try {
+			await storeDm(
+				{
+					_id,
+					conv,
+					from: user.id,
+					text,
+					ts: new Date(),
+					...(cid && { cid }),
+					...(target && { re: target._id }),
+					...(photo && { photo: { id: photoId, w: photo.w, h: photo.h } })
+				},
+				upload
+			);
+		} catch (e) {
+			// Sent twice at the same moment: the other one stored it.
+			const first = isDuplicate(e) && (await sentBefore());
+			if (!first) throw e;
+			return first;
+		}
 		// Unfriended between the check and the insert: don't leave a message behind.
 		if ((await quietly(areFriends(user.id, other))) === false) {
 			await Promise.all([dms.deleteOne({ _id }), dmPhotos.deleteMany(photosOf(conv, [_id]))]);

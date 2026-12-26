@@ -30,6 +30,12 @@
 			and an account number, and sign-in tokens we keep with your account. A Google picture is loaded
 			from Google's servers by everyone who sees it, so Google learns their IP address.
 		</li>
+		<li>
+			<strong>Sign in with Apple,</strong> if you use it in the iPhone app. Apple gives us your email
+			address (or a private relay address that forwards to you), an account number and, the first time,
+			your name. We also keep a token from Apple with your account, which we use to disconnect Burble
+			from your Apple account when you delete it here.
+		</li>
 		<li><strong>Profile picture</strong> you upload. Kept until you change or remove it.</li>
 		<li>
 			<strong>Old usernames.</strong> When you change yours, the old one stays reserved for you for 30
@@ -120,11 +126,28 @@
 		message for up to a day, a missed call or friend request for up to 3 days.
 	</p>
 	<p>
-		If you use the Burble app on your phone, we store the notification address Google gives the app
-		and a key the app makes, until you turn notifications off there or sign out, or about 30 days
-		after you last used the app. These notifications go through Google's Firebase. Their content is
-		encrypted with that key, so Google can't read it. Google does learn that your phone got
-		something, and when, and may hold it while your phone is offline, for as long as above.
+		If you use the Burble app on an Android phone, we store the notification address Google gives
+		the app and a key the app makes, until you turn notifications off there or sign out, or about 30
+		days after you last used the app. These notifications go through Google's Firebase. Their
+		content is encrypted with that key, so Google can't read it. Google does learn that your phone
+		got something, and when, and may hold it while your phone is offline, for as long as above.
+	</p>
+	<p>
+		If you use the Burble app on an iPhone, the same applies with Apple in Google's place: we store
+		the notification addresses Apple gives the app (one for messages, one for calls) and a key the
+		app makes, and notifications go through the Apple Push Notification service. Their content is
+		encrypted with that key, so Apple can't read it, but Apple learns that your phone got something,
+		and when.
+	</p>
+	<p>
+		If you turn on notifications through ntfy in the iPhone app, we make an address for you at
+		ntfy.sh and store it, until you turn them off or sign out, or about 30 days after you last used
+		the app. It's the same address if you turn them on again. We send ntfy only what kind of thing
+		happened ("New message", "Incoming call"), never who it's from or what it says. ntfy learns when
+		that happens, keeps it for some hours, in backups for up to 14 days, and passes it to your phone
+		through Google and Apple.
+		<a href="https://docs.ntfy.sh/privacy/" rel="noopener noreferrer">ntfy's privacy policy</a> covers
+		its app.
 	</p>
 
 	<h2>Who else is involved</h2>
@@ -140,6 +163,15 @@
 		<li>
 			<strong>Resend</strong> sends our emails: sign-up codes and password links. They get your email
 			address and the text of those emails.
+		</li>
+		<li>
+			<strong>Apple,</strong> if you use the iPhone app: it signs you in if you choose Sign in with Apple,
+			and delivers the app's notifications. If you hid your email address, our emails to you pass through
+			Apple's relay.
+		</li>
+		<li>
+			<strong>ntfy,</strong> if you turn it on in the iPhone app: it delivers notifications there, as
+			described above.
 		</li>
 		<li>
 			<strong>ImprovMX</strong> forwards what you send to our contact address to the owner's own inbox,

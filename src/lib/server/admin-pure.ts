@@ -71,9 +71,9 @@ export function userFilterClauses(
 // ---- Database browser ----
 
 /** Keys whose values never leave the server (session tokens, password hashes, OAuth tokens, OTPs,
- * verification identifiers — `reset-password:<token>`, push subscriptions, phones' encryption keys). */
+ * verification identifiers — `reset-password:<token>`, push subscriptions, phones' encryption keys and tokens, ntfy addresses). */
 export const REDACT_KEY =
-	/^(token|identifier|password|accessToken|refreshToken|idToken|access_token|refresh_token|id_token|value|nonce|secret|otp|hash|code|endpoint|p256dh|auth|key)$/i;
+	/^(token|identifier|password|accessToken|refreshToken|idToken|access_token|refresh_token|id_token|value|nonce|secret|otp|hash|code|endpoint|p256dh|auth|key|voip|ntfy)$/i;
 
 export const redactedField = (field: string) => field.split('.').some((s) => REDACT_KEY.test(s));
 

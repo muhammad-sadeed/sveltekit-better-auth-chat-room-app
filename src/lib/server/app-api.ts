@@ -10,6 +10,7 @@ import * as reporting from '#lib/reports.remote.ts';
 import * as room from '#lib/rooms.remote.ts';
 import * as social from '#lib/social.remote.ts';
 import { MAX_GIF } from '#lib/chat/dm.ts';
+import { cleanName } from '#lib/chat/protocol.ts';
 import { parseRoomCode } from '#lib/room-code.ts';
 import {
 	ApiError,
@@ -19,11 +20,13 @@ import {
 	readBody,
 	record
 } from './app-api-pure.ts';
+import { appInfo } from './app-info.ts';
+import { apple } from './apple.ts';
 import { auth } from './auth.ts';
 import { MAX_AVATAR } from './avatars.ts';
-import { DB_DOWN, isDbDown } from './mongo.ts';
+import { DB_DOWN, db, isDbDown } from './mongo.ts';
 import { openRoom } from './open-room.ts';
-import { dropPhone, savePhone } from './push.ts';
+import { dropPhone, ntfy, savePhone } from './push.ts';
 import { TOO_MANY, cooldown, overLimit } from './ratelimit.ts';
 import { handleOf } from './social.ts';
 import { safeImage } from './social-pure.ts';
@@ -114,9 +117,71 @@ function parse<T>(schema: z.ZodType<T>, arg: unknown) {
 }
 
 const googleArg = z.object({ idToken: z.string().min(1).max(8192) });
+const appleArg = z.object({
+	idToken: z.string().min(1).max(8192),
+	nonce: z.string().min(16).max(256),
+	code: z.string().min(1).max(2048),
+	// Apple gives the app the name once, at the first sign-in: not in the token.
+	name: z.string().max(200).optional()
+});
 const roomArg = z.object({ code: z.string().max(300), peerId: z.string().min(1).max(64) });
 // push.ts checks what they hold and rate limits.
-const phoneArg = z.object({ token: z.string(), key: z.string() });
+const ntfyArg = z.object({ action: z.enum(['on', 'off', 'test']).optional() });
+const phoneArg = z.object({ token: z.string(), key: z.string(), ios: z.unknown().optional() });
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/** An ID token's claims, unverified (better-auth verifies the token they came in). */
+function claimsOf(idToken: string): { sub?: unknown; nonce?: unknown } {
+	try {
+		return record(JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString()));
+	} catch {
+		return {};
+	}
+}
+
+/** Signs in with the ID token a phone got from Google or Apple. `valid`: the caller's own checks. */
+async function nativeSignIn(
+	provider: 'google' | 'apple',
+	idToken: { token: string; nonce?: string; user?: { name: { firstName: string } } },
+	valid = true
+) {
+	const failed = () =>
+		new ApiError(400, `${provider === 'google' ? 'Google' : 'Apple'} sign-in failed`);
+	const { request, locals, getClientAddress } = getRequestEvent();
+	if (await overLimit(`signin:ip:${getClientAddress()}`, 20, 600))
+		throw new ApiError(429, TOO_MANY);
+	if (!valid) throw failed();
+	// Works once: the token is good for a while, and whoever got hold of it could use it too.
+	// Without the signature, whose last character can be written in several ways.
+	const signed = idToken.token.slice(0, idToken.token.lastIndexOf('.'));
+	if (!(await cooldown(`${provider}:${sha256(signed)}`, 2 * 3600))) throw failed();
+	await forgetCookies();
+	try {
+		// Checks signature, issuer, age and audience (our client id); links accounts as on the web.
+		await auth.api.signInSocial({ body: { provider, idToken }, headers: request.headers });
+	} catch (e) {
+		if (!(e instanceof APIError)) throw e;
+		throw failed();
+	}
+	// Signing in again replaces this phone's session (on the web: `hooks.after` in auth.ts).
+	if (locals.session)
+		await (await auth.$context).internalAdapter.deleteSession(locals.session.token);
+	return token();
+}
+
+/** Kept with the account so that deleting it can revoke it at Apple. Signing in works without. */
+async function keepAppleToken(sub: string, code: string) {
+	try {
+		const refreshToken = await apple!.exchange(code, sub);
+		if (refreshToken)
+			await db
+				.collection('account')
+				.updateOne({ providerId: 'apple', accountId: sub }, { $set: { refreshToken } });
+	} catch (e) {
+		console.error('apple token not kept:', (e as Error)?.name);
+	}
+}
 
 const api: Record<string, Entry> = {
 	signIn: {
@@ -150,34 +215,27 @@ const api: Record<string, Entry> = {
 	requestReset: fn(account.requestReset, 'public'),
 	signInWithGoogle: {
 		access: 'public',
+		run: (arg) => nativeSignIn('google', { token: parse(googleArg, arg).idToken })
+	},
+	signInWithApple: {
+		access: 'public',
 		async run(arg) {
-			const { idToken } = parse(googleArg, arg);
-			const { request, locals, getClientAddress } = getRequestEvent();
-			if (await overLimit(`signin:ip:${getClientAddress()}`, 20, 600))
-				throw new ApiError(429, TOO_MANY);
-			// Works once: Google's token is good for an hour, and whoever got hold of it could use it too.
-			// Without the signature, whose last character can be written in several ways.
-			const signed = idToken.slice(0, idToken.lastIndexOf('.'));
-			const used = createHash('sha256').update(signed).digest('hex');
-			if (!(await cooldown(`google:${used}`, 2 * 3600)))
-				throw new ApiError(400, 'Google sign-in failed');
-			await forgetCookies();
-			try {
-				// Checks signature, issuer, age and audience (our client id); links accounts as on the web.
-				await auth.api.signInSocial({
-					body: { provider: 'google', idToken: { token: idToken } },
-					headers: request.headers
-				});
-			} catch (e) {
-				if (!(e instanceof APIError)) throw e;
-				throw new ApiError(400, 'Google sign-in failed');
-			}
-			// Signing in again replaces this phone's session (on the web: `hooks.after` in auth.ts).
-			if (locals.session)
-				await (await auth.$context).internalAdapter.deleteSession(locals.session.token);
-			return token();
+			if (!apple) throw new ApiError(501, "Sign in with Apple isn't set up");
+			const { idToken, nonce, code, name } = parse(appleArg, arg);
+			const { sub, nonce: claimed } = claimsOf(idToken);
+			const firstName = name?.trim() ? cleanName(name) : 'Burble user';
+			const signedIn = await nativeSignIn(
+				'apple',
+				{ token: idToken, nonce, user: { name: { firstName } } },
+				// The app gives Apple the nonce's hash. better-auth would also take a token holding the nonce
+				// itself, which whoever has the token can read off it.
+				typeof sub === 'string' && claimed === sha256(nonce)
+			);
+			await keepAppleToken(sub as string, code);
+			return signedIn;
 		}
 	},
+	appInfo: fn(appInfo, 'public'),
 
 	signOut: {
 		access: 'session',
@@ -294,6 +352,13 @@ const api: Record<string, Entry> = {
 			const phone = parse(phoneArg, arg);
 			const { user, session } = getRequestEvent().locals;
 			await savePhone({ userId: user!.id, sid: session!.id, ...phone });
+		}
+	},
+	ntfy: {
+		run(arg) {
+			const { action } = parse(ntfyArg, arg);
+			const { user, session } = getRequestEvent().locals;
+			return ntfy({ userId: user!.id, sid: session!.id }, action);
 		}
 	},
 	unregisterPhone: {

@@ -34,7 +34,7 @@ export function isPushEndpoint(s: string) {
 	return u.protocol === 'https:' && !u.port && !u.username && !u.password && HOSTS.test(u.hostname);
 }
 
-/** What the native app registers: FCM's registration token, and 32 random bytes it made (base64url). */
+/** What the Android app registers: FCM's registration token, and 32 random bytes it made (base64url). */
 export const phone = z.object({
 	token: z
 		.string()
@@ -43,12 +43,73 @@ export const phone = z.object({
 	key: z.string().regex(/^[\w-]{43}$/)
 });
 
-/** A notification only the phone can read (Google carries it): base64 of iv(12), AES-256-GCM, tag(16). */
+const hex = z.string().regex(/^[0-9a-fA-F]{64,200}$/);
+
+/** The iPhone app: APNs device token and VoIP token (hex), and which of Apple's two hosts takes them. */
+export const iphone = phone.extend({
+	token: hex,
+	ios: z.object({ voip: hex.nullable(), sandbox: z.boolean() })
+});
+
+/** A notification only the phone can read (Google or Apple carries it): base64 of iv(12), AES-256-GCM, tag(16). */
 export function sealPush(key: string, payload: string) {
 	const iv = randomBytes(12); // never twice with the same key
 	const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64url'), iv);
 	const body = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
 	return Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64');
+}
+
+/** Someone's address at ntfy.sh: whoever knows it can read and send there, so it can't be guessed. */
+export const ntfyTopic = (secret: string, userId: string) =>
+	`burble-${createHmac('sha256', secret).update(`burble/ntfy/v1:${userId}`).digest('base64url').slice(0, 32)}`;
+
+/**
+ * What ntfy.sh is told: never who or what, since it can read it. The links open the app
+ * (mobile/lib/link.ts). null: nothing to tell.
+ */
+export function ntfyFor(kind: PushKind | 'test') {
+	const friends = 'burble:///friends';
+	switch (kind) {
+		case 'dm':
+			return {
+				title: 'New message',
+				message: 'Open Burble to read it',
+				priority: 4,
+				click: friends
+			};
+		case 'call':
+			return {
+				title: 'Incoming call',
+				message: 'Open Burble to answer',
+				priority: 5,
+				click: 'burble:///'
+			};
+		case 'missed':
+			return {
+				title: 'Missed call',
+				message: 'Open Burble to call back',
+				priority: 3,
+				click: friends
+			};
+		case 'request':
+			return {
+				title: 'New friend request',
+				message: 'Open Burble to see it',
+				priority: 3,
+				click: friends
+			};
+		case 'accepted':
+			return {
+				title: 'Friend request accepted',
+				message: 'Open Burble to say hi',
+				priority: 3,
+				click: friends
+			};
+		case 'test':
+			return { title: 'It works', message: 'Tap to open Burble', priority: 4, click: 'burble:///' };
+		default:
+			return null; // corrections to a notification: these name nobody, so there's nothing to correct
+	}
 }
 
 export type PushKind = 'dm' | 'dmgone' | 'call' | 'missed' | 'callover' | 'request' | 'accepted';
